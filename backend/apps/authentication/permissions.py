@@ -9,6 +9,8 @@ Core rules (from ARCHITECTURE.md and SECURITY.md):
 4. Backend authorization is authoritative; frontend checks are UX only.
 5. Scopes prevent IDOR / BOLA vulnerabilities.
 """
+from django.db.models import Q
+from django.utils import timezone
 from rest_framework import permissions
 
 from apps.authentication.models import RoleAssignment
@@ -19,7 +21,8 @@ def get_active_role_assignments(user):
     if not user or not user.is_authenticated or not user.is_active:
         return RoleAssignment.objects.none()
     return (
-        RoleAssignment.objects.filter(user=user, status=RoleAssignment.Status.ACTIVE)
+        RoleAssignment.objects.filter(user=user, status=RoleAssignment.Status.ACTIVE, role__is_active=True)
+        .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()))
         .select_related('role')
         .prefetch_related('role__role_permissions__permission')
     )
@@ -80,7 +83,7 @@ def get_user_scopes(user):
     - department_ids: list of UUIDs where user has department-level scope
     - division_ids: list of UUIDs where user has division-level scope
     - is_system_wide: True if SYSADMIN or superuser
-    - is_college_wide: True if ADMIN_HEAD
+    - is_college_wide: True if ADMIN_HEAD or COLLEGE_ADMIN
     """
     if not user or not user.is_authenticated:
         return {
@@ -103,7 +106,7 @@ def get_user_scopes(user):
         roles.append(code)
         if code == 'SYSADMIN':
             is_system_wide = True
-        elif code == 'ADMIN_HEAD':
+        elif code in ('ADMIN_HEAD', 'COLLEGE_ADMIN'):
             is_college_wide = True
         if a.department_id:
             dept_ids.append(a.department_id)
@@ -196,7 +199,10 @@ class HasScopeAccess(permissions.BasePermission):
 
         roles = scopes['roles']
 
-        # ADMIN_HEAD has college-wide access to academic and student data
+        if 'COLLEGE_ADMIN' in roles and getattr(getattr(obj, '_meta', None), 'label_lower', None) == 'students.student':
+            if request.method in permissions.SAFE_METHODS or getattr(view, 'action', None) in ('unlock', 'reset_password', 'assign_division'):
+                return True
+
         if 'ADMIN_HEAD' in roles:
             # Prevent non-sysadmin from modifying sysadmin-specific configuration
             if getattr(obj, 'is_sysadmin_only', False):

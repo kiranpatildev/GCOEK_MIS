@@ -49,7 +49,8 @@ const extractFieldErrors = (err) => {
 
 export default function HODStudentAdminPage() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, hasRole } = useAuth();
+  const isCollegeAdmin = hasRole('COLLEGE_ADMIN');
 
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -73,7 +74,7 @@ export default function HODStudentAdminPage() {
   const [actionModal, setActionModal] = useState(null);
 
   // Is the viewer scoped to a single department? (HOD role assignment carries it.)
-  const hodDeptId = (user?.roles || [])
+  const hodDeptId = isCollegeAdmin ? '' : (user?.roles || [])
     .filter((r) => r.status === 'ACTIVE')
     .find((r) => r.codename === 'HOD')?.department_id || '';
   const [selectedDept, setSelectedDept] = useState(hodDeptId);
@@ -324,7 +325,7 @@ export default function HODStudentAdminPage() {
           { label: 'Home', to: '/dashboard' },
           { label: 'Student Admin' },
         ]}
-        title="Student Account Admin"
+        title={isCollegeAdmin ? 'Change Password & Unlock Profile' : 'Student Account Admin'}
       />
 
       <div className="edvana-banner-overlap">

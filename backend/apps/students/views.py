@@ -11,7 +11,7 @@ import re
 import uuid
 from django.db import models
 from django.utils import timezone
-from rest_framework import permissions, status, viewsets
+from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
@@ -43,6 +43,18 @@ class StudentDirectoryPagination(PageNumberPagination):
     page_size = 50
     page_size_query_param = 'page_size'
     max_page_size = 500
+
+
+class IDCardFilters(serializers.Serializer):
+    """Validated filters shared by the ID-card summary and export actions."""
+
+    cohort = serializers.ChoiceField(choices=('FY', 'DSE', 'ALL'), required=False)
+    department_id = serializers.UUIDField(required=False)
+    export_status = serializers.ChoiceField(
+        choices=('READY', 'PENDING', 'LOCKED_INCOMPLETE'), required=False)
+    search = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    page = serializers.IntegerField(required=False, min_value=1)
+    page_size = serializers.IntegerField(required=False, min_value=1, max_value=500)
 
 
 # Canonical self-service blood groups. The student_personal_details column
@@ -342,7 +354,7 @@ class StudentViewSet(viewsets.ReadOnlyModelViewSet):
             return self._apply_filters(qs)
 
         # 2. Admin Head / Accountant: college-wide
-        if 'ADMIN_HEAD' in scopes['roles'] or 'ACCOUNTANT' in scopes['roles']:
+        if scopes['is_college_wide'] or 'ACCOUNTANT' in scopes['roles']:
             return self._apply_filters(qs)
 
         # 3. HOD / Class Teacher / Faculty: college-wide student directory (all faculty can browse all students)
@@ -364,6 +376,11 @@ class StudentViewSet(viewsets.ReadOnlyModelViewSet):
         status_param = self.request.query_params.get('status')
         has_login = self.request.query_params.get('has_login')
 
+        academic_year = self.request.query_params.get('academic_year_id')
+        if academic_year:
+            from rest_framework import serializers
+            year_id = serializers.UUIDField().run_validation(academic_year)
+            qs = qs.filter(enrollments__is_current=True, enrollments__academic_year_id=year_id)
         if dept:
             try:
                 uuid.UUID(str(dept))
@@ -977,6 +994,7 @@ class StudentViewSet(viewsets.ReadOnlyModelViewSet):
             user.is_superuser
             or user_has_role(user, 'SYSADMIN')
             or user_has_role(user, 'ADMIN_HEAD')
+            or user_has_permission(user, 'student.account_manage')
         )
         is_dept_hod = (
             'HOD' in scopes['roles']
@@ -1054,6 +1072,7 @@ class StudentViewSet(viewsets.ReadOnlyModelViewSet):
             user.is_superuser
             or 'SYSADMIN' in scopes['roles']
             or 'ADMIN_HEAD' in scopes['roles']
+            or user_has_permission(user, 'student.account_manage')
         )
         is_dept_hod = (
             'HOD' in scopes['roles']
@@ -1069,6 +1088,12 @@ class StudentViewSet(viewsets.ReadOnlyModelViewSet):
                 {'detail': 'Student has no active login account to reset.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        if 'COLLEGE_ADMIN' in scopes['roles'] and not scopes['is_system_wide'] and (
+            target_user.user_type != User.UserType.STUDENT or target_user.is_superuser or target_user.is_staff
+            or target_user.role_assignments.filter(status='ACTIVE').exclude(role__codename='STUDENT').exists()
+        ):
+            raise PermissionDenied('Only student login accounts can be reset here.')
 
         new_password = str(request.data.get('new_password') or '')
         reason = str(request.data.get('reason') or '').strip()
@@ -1086,9 +1111,9 @@ class StudentViewSet(viewsets.ReadOnlyModelViewSet):
         # Record the hash that was previously active so it cannot be silently
         # reused later (PasswordHistory rows hold the hash set at a change,
         # per ChangePasswordView convention).
-        previous_hash = target_user.password
         with transaction.atomic():
             target_user = User.objects.select_for_update().get(id=student.user_id)
+            previous_hash = target_user.password
             target_user.set_password(new_password)
             target_user.must_change_password = True
             target_user.save(update_fields=['password', 'must_change_password', 'updated_at'])
@@ -1206,7 +1231,7 @@ class StudentViewSet(viewsets.ReadOnlyModelViewSet):
 
         # Permission check: Sysadmin, Admin Head, or HOD of this student's department
         is_sysadmin = scopes['is_system_wide'] or user.is_superuser
-        is_admin_head = 'ADMIN_HEAD' in scopes['roles']
+        is_admin_head = 'ADMIN_HEAD' in scopes['roles'] or user_has_permission(user, 'academic.class_manage')
         is_dept_hod = (
             'HOD' in scopes['roles']
             and current_enrollment.department_id in scopes['department_ids']
@@ -1731,96 +1756,150 @@ class StudentViewSet(viewsets.ReadOnlyModelViewSet):
         )
         return Response({'detail': 'Document deleted.'}, status=status.HTTP_200_OK)
 
-    # ─── ID-card export pack (HOD portal) ─────────────────────────────────
+    # ─── ID-card export pack (HOD + College Admin) ────────────────────────
     # Read-only endpoints: summary page data + ZIP download described in
     # apps.students.id_card. Gating is enforced INSIDE the actions (list
-    # routes never hit has_object_permission): HODs are pinned to their
-    # role-assigned department; ADMIN_HEAD/SYSADMIN are college-wide.
+    # routes never hit has_object_permission):
+    # - 'student.id_card_export' is the explicit permission gate.
+    # - HODs are pinned to their role-assigned department and FY cohort.
+    # - COLLEGE_ADMIN / ADMIN_HEAD / SYSADMIN are college-wide and may select
+    #   FY, DSE, or both across all departments.
     # Class teachers / faculty / accountants / students are denied.
 
-    def _id_card_department_ids(self):
-        """(dept_ids, deny). Both None => allowed; deny is an HTTP exception."""
-        from rest_framework.exceptions import PermissionDenied
+    def _id_card_scope(self, params):
+        """Return (department_ids, cohort, college_wide) or raise a 4xx."""
+        from rest_framework.exceptions import PermissionDenied, ValidationError
 
-        scopes = get_user_scopes(self.request.user)
-        if scopes['is_system_wide'] or 'ADMIN_HEAD' in scopes['roles']:
-            return None, None  # college-wide caller; no department pinning
-        if 'HOD' not in scopes['roles']:
-            return None, PermissionDenied(
-                'Only HOD, Admin Head or Sysadmin may export ID card data.')
-        dept_ids = [d for d in scopes['department_ids'] if d]
-        if not dept_ids:
-            return None, PermissionDenied(
-                'Your HOD role assignment has no department attached. '
-                'Contact the system administrator.')
-        return dept_ids, None
+        from apps.academic_structure.models import Department
+
+        user = self.request.user
+        if not user_has_permission(user, 'student.id_card_export'):
+            raise PermissionDenied('You do not have permission to export ID card data.')
+
+        scopes = get_user_scopes(user)
+        roles = scopes['roles']
+        college_wide = bool(
+            scopes['is_system_wide']
+            or 'ADMIN_HEAD' in roles
+            or 'COLLEGE_ADMIN' in roles
+        )
+
+        if college_wide:
+            dept_ids = None
+            default_cohort = 'ALL'
+        elif 'HOD' in roles:
+            dept_ids = [d for d in scopes['department_ids'] if d]
+            if not dept_ids:
+                raise PermissionDenied(
+                    'Your HOD role assignment has no department attached. '
+                    'Contact the system administrator.')
+            default_cohort = 'FY'
+        else:
+            raise PermissionDenied(
+                'Only College Admin, HOD, Admin Head or Sysadmin may export ID card data.')
+
+        cohort = params.get('cohort') or default_cohort
+        if not college_wide and cohort != 'FY':
+            raise ValidationError({'cohort': 'HOD exports are limited to first-year students.'})
+
+        department_id = params.get('department_id')
+        if department_id:
+            department = Department.objects.filter(pk=department_id, is_active=True).first()
+            if department is None:
+                raise ValidationError({'department_id': 'Unknown department.'})
+            if dept_ids is not None and department.id not in dept_ids:
+                raise PermissionDenied(
+                    'You can only export students from your assigned department.')
+            dept_ids = [department.id]
+
+        return dept_ids, cohort, college_wide
 
     @action(detail=False, methods=['get'], url_path='id-card-summary')
     def id_card_summary(self, request):
-        """First-year student lock/photo/signature status board for the HOD."""
-        from apps.students.id_card import build_summary, id_card_students
-
-        dept_ids, deny = self._id_card_department_ids()
-        if deny is not None:
-            raise deny
-
-        students = id_card_students(dept_ids)
-        # Stamp the current enrollment once (same pattern as self.list()).
-        student_ids = [s.id for s in students]
-        enrollments = {
-            e.student_id: e
-            for e in StudentEnrollment.objects.filter(
-                student_id__in=student_ids, is_current=True
-            ).select_related('department', 'semester', 'division')
-        }
-        for s in students:
-            s._current_enrollment = enrollments.get(s.id)
-
-        payload = build_summary(students)
-        from apps.students.id_card import page_summary
-
-        payload = page_summary(
-            payload,
-            page=request.query_params.get('page', 1),
-            page_size=request.query_params.get('page_size', 500),
+        """Lock/photo/signature status board for HOD or college-wide staff."""
+        from apps.students.id_card import (
+            build_summary, department_options, id_card_students, page_summary,
         )
-        wanted = str(request.query_params.get('export_status') or '').strip().upper()
-        if wanted in ('READY', 'PENDING', 'LOCKED_INCOMPLETE'):
+
+        filters = IDCardFilters(data=request.query_params)
+        filters.is_valid(raise_exception=True)
+        params = filters.validated_data
+        dept_ids, cohort, _ = self._id_card_scope(params)
+
+        students = list(id_card_students(
+            dept_ids, cohort=cohort, search=params.get('search', '')))
+        payload = build_summary(students)
+        payload['cohort'] = cohort
+        payload['department_options'] = department_options(dept_ids)
+        selected_department = params.get('department_id')
+        payload['selected_department_id'] = (
+            str(selected_department) if selected_department else '')
+
+        wanted = params.get('export_status')
+        if wanted:
             payload['students'] = [
                 row for row in payload['students'] if row['export_status'] == wanted]
             payload['filtered'] = wanted
+
+        # Apply status filtering before windowing so a filter never shows an
+        # empty page just because matches lived beyond the first page.
+        payload = page_summary(
+            payload,
+            page=params.get('page', 1),
+            page_size=params.get('page_size', 500),
+        )
         return Response(payload, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['get'], url_path='id-card-export')
     def id_card_export(self, request):
-        """Download the ID-card data pack ZIP (locked + image-complete only)."""
-        from django.http import HttpResponse
+        """Download the ID-card data pack ZIP for the selected population."""
+        import tempfile
+
+        from django.http import FileResponse
+        from rest_framework.exceptions import ValidationError
 
         from apps.common.http import no_store as _no_store
-        from apps.students.id_card import build_export_zip, id_card_students
+        from apps.students.id_card import id_card_students, write_export_zip
 
-        dept_ids, deny = self._id_card_department_ids()
-        if deny is not None:
-            raise deny
+        filters = IDCardFilters(data=request.query_params)
+        filters.is_valid(raise_exception=True)
+        params = filters.validated_data
+        dept_ids, cohort, college_wide = self._id_card_scope(params)
 
-        students = id_card_students(dept_ids)
-        zip_name, zip_bytes, report = build_export_zip(students)
-        audit_log(
-            request=request, actor=request.user, action=AuditLog.Action.SENSITIVE_REVEAL,
-            target_type='Student', target_id='ID_CARD_EXPORT',
-            target_display=f"ID Card Export ({report['department_code']})",
-            reason='ID card data pack download',
-            description=(
-                f"Exported {report['included']} first-year student image packs "
-                f"({report['skipped']} skipped: locked-without-images or pending) as {zip_name}."
-            ),
-        )
-        response = HttpResponse(zip_bytes, content_type='application/zip')
-        response['Content-Disposition'] = f'attachment; filename="{zip_name}"'
+        students = list(id_card_students(
+            dept_ids, cohort=cohort, search=params.get('search', '')))
+        if not students:
+            raise ValidationError({'detail': 'No students match the selected ID card filters.'})
+
+        temp = tempfile.TemporaryFile()
+        try:
+            zip_name, report = write_export_zip(
+                students, temp, cohort=cohort, include_all_rows=college_wide)
+            audit_log(
+                request=request, actor=request.user, action=AuditLog.Action.SENSITIVE_REVEAL,
+                target_type='Student', target_id='ID_CARD_EXPORT',
+                target_display=(
+                    f"ID Card Export ({report['department_code']}/{report['cohort']})"),
+                reason='ID card data pack download',
+                description=(
+                    f"Exported {report['included']} ID-card image packs and "
+                    f"{report['excel_rows']} data rows for {report['cohort']} "
+                    f"({report['department_code']}) as {zip_name}."
+                ),
+            )
+        except Exception:
+            temp.close()
+            raise
+
+        response = FileResponse(
+            temp, content_type='application/zip', as_attachment=True, filename=zip_name)
         # CORS: the browser only surfaces listed headers to the SPA origin.
         response['Access-Control-Expose-Headers'] = (
-            'Content-Disposition, X-Id-Card-Included, X-Id-Card-Skipped')
+            'Content-Disposition, X-Id-Card-Included, X-Id-Card-Skipped, '
+            'X-Id-Card-Total, X-Id-Card-Rows')
         response['X-Id-Card-Included'] = str(report['included'])
         response['X-Id-Card-Skipped'] = str(report['skipped'])
+        response['X-Id-Card-Total'] = str(report['total'])
+        response['X-Id-Card-Rows'] = str(report['excel_rows'])
         return _no_store(response)
 

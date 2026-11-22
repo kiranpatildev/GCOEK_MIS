@@ -123,6 +123,16 @@ class Faculty(BaseModel):
         super().save(*args, **kwargs)
 
 
+def assignable_faculty_users():
+    from django.contrib.auth import get_user_model
+    user_model = get_user_model()
+    return user_model.objects.filter(
+        user_type=user_model.UserType.FACULTY, is_active=True,
+        faculty_profile__is_active=True,
+        faculty_profile__employment_status=Faculty.EmploymentStatus.ACTIVE,
+    ).exclude(faculty_profile__employment_type__in=Faculty.NON_TEACHING_EMPLOYMENT_TYPES)
+
+
 class FacultyPersonalDetail(TimestampedModel):
     """
     Controlled personal attributes for faculty members.

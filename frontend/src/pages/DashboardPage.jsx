@@ -6,10 +6,13 @@ import { LayoutDashboard } from 'lucide-react';
 import StudentDashboardPage from './student/StudentDashboardPage';
 import FacultyDashboardPage from './faculty/FacultyDashboardPage';
 import AdminHeadDashboardPage from './admin_head/AdminHeadDashboardPage';
+import CollegeOverviewPage from './admin/CollegeOverviewPage';
 import PageHeader from '../components/common/PageHeader';
 
 export default function DashboardPage() {
   const { user, activeRole } = useAuth();
+
+  if (activeRole?.codename === 'COLLEGE_ADMIN') return <CollegeOverviewPage />;
 
   if (activeRole?.codename === 'STUDENT' || user?.user_type === 'STUDENT') {
     return <StudentDashboardPage />;

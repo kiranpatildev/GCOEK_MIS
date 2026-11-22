@@ -6,6 +6,7 @@ Enforces:
 - Write access (CRUD) restricted to Sysadmin / users with 'academic.manage' permission.
 - Full audit trail on creation, modification, and deletion.
 """
+from django.db import transaction
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -57,6 +58,9 @@ class AcademicStructurePermission(permissions.BasePermission):
             return True
 
         if user_has_permission(request.user, 'academic.manage'):
+            return True
+
+        if isinstance(view, DivisionViewSet) and user_has_permission(request.user, 'academic.class_manage'):
             return True
 
         # HOD division/lab-batch management: allow write at permission level,
@@ -559,6 +563,13 @@ class SemesterViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
 
+def can_manage_all_classes(user):
+    from apps.authentication.permissions import get_user_permission_codenames, user_has_role
+    if user.is_superuser or user_has_role(user, 'SYSADMIN'):
+        return True
+    return bool(get_user_permission_codenames(user) & {'sysadmin.all', 'academic.manage', 'academic.class_manage'})
+
+
 class DivisionViewSet(viewsets.ModelViewSet):
     """
     CRUD API for Class Divisions with Class Teacher assignments.
@@ -586,7 +597,7 @@ class DivisionViewSet(viewsets.ModelViewSet):
         if user and user.is_authenticated:
             from apps.authentication.permissions import get_user_scopes
             scopes = get_user_scopes(user)
-            if 'HOD' in scopes.get('roles', []) and not (scopes.get('is_system_wide') or 'ADMIN_HEAD' in scopes.get('roles', [])):
+            if 'HOD' in scopes.get('roles', []) and not (scopes.get('is_system_wide') or scopes['is_college_wide']):
                 dept_ids = scopes.get('department_ids', [])
                 qs = qs.filter(department_id__in=dept_ids)
 
@@ -645,13 +656,14 @@ class DivisionViewSet(viewsets.ModelViewSet):
         self._resolve_teacher_input(request)
         return super().update(request, *args, **kwargs)
 
+    @transaction.atomic
     def perform_create(self, serializer):
-        from apps.authentication.permissions import get_user_scopes, user_has_permission, user_has_role
+        from apps.authentication.permissions import get_user_scopes, user_has_role
         from rest_framework.exceptions import PermissionDenied
 
         # HOD without academic.manage may only create divisions in own department
         user = self.request.user
-        if not (user.is_superuser or user_has_role(user, 'SYSADMIN') or user_has_permission(user, 'academic.manage')):
+        if not can_manage_all_classes(user):
             if user_has_role(user, 'HOD'):
                 scopes = get_user_scopes(user)
                 dept_id = str(serializer.validated_data.get('department').id) if serializer.validated_data.get('department') else None
@@ -674,12 +686,13 @@ class DivisionViewSet(viewsets.ModelViewSet):
             sync_class_teacher(div, div.class_teacher, user, self.request,
                                reason='Class teacher set at division creation')
 
+    @transaction.atomic
     def perform_update(self, serializer):
-        from apps.authentication.permissions import get_user_scopes, user_has_permission, user_has_role
+        from apps.authentication.permissions import get_user_scopes, user_has_role
         from rest_framework.exceptions import PermissionDenied
 
         user = self.request.user
-        if not (user.is_superuser or user_has_role(user, 'SYSADMIN') or user_has_permission(user, 'academic.manage')):
+        if not can_manage_all_classes(user):
             if user_has_role(user, 'HOD'):
                 scopes = get_user_scopes(user)
                 div_dept_id = str(serializer.instance.department_id)
@@ -768,13 +781,13 @@ class DivisionViewSet(viewsets.ModelViewSet):
         idempotent.
         """
         from django.db import transaction
-        from apps.authentication.permissions import get_user_scopes, user_has_permission, user_has_role
+        from apps.authentication.permissions import get_user_scopes, user_has_role
         from apps.students.models import Student, StudentEnrollment
         from rest_framework.exceptions import PermissionDenied
 
         division = self.get_object()
         user = request.user
-        if not (user.is_superuser or user_has_role(user, 'SYSADMIN') or user_has_permission(user, 'academic.manage')):
+        if not can_manage_all_classes(user):
             if user_has_role(user, 'HOD'):
                 scopes = get_user_scopes(user)
                 allowed = {str(d) for d in scopes.get('department_ids', [])}
@@ -826,6 +839,7 @@ class DivisionViewSet(viewsets.ModelViewSet):
                 ).values_list('student_id', flat=True)
             )
 
+        college_admin_placement = user_has_role(user, 'COLLEGE_ADMIN') and not user.is_superuser
         moved, repeated, skipped = [], [], []
         with transaction.atomic():
             # Lock the division row so concurrent placements serialize.
@@ -860,6 +874,9 @@ class DivisionViewSet(viewsets.ModelViewSet):
                     continue
                 prev_sem = enr.semester.number if enr.semester else 0
                 new_sem = semester_obj.number if semester_obj else division.semester.number
+                if college_admin_placement and semester_obj and enr.placement_confirmed and new_sem > prev_sem:
+                    skipped.append({'id': str(sid), 'reason': 'Use class promotion for a previously placed student.'})
+                    continue
                 # Never seat across semesters: a Sem N student in a Sem M
                 # division corrupts rosters, verification queues and result
                 # rows. Skip with a reason instead of writing a bad row.
@@ -914,6 +931,7 @@ class DivisionViewSet(viewsets.ModelViewSet):
             status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'], url_path='promote-class')
+    @transaction.atomic
     def promote_class(self, request, pk=None):
         """Promote a year-change class (Sem 2/4/6) into the next semester.
 
@@ -927,7 +945,7 @@ class DivisionViewSet(viewsets.ModelViewSet):
           promoted students move into the successor class (or existing class).
         """
         from django.db import transaction
-        from apps.authentication.permissions import get_user_scopes, user_has_permission, user_has_role
+        from apps.authentication.permissions import get_user_scopes, user_has_role
         from apps.finance.models import PaymentLedger
         from apps.results.models import EligibilityVerification as _EV, SemesterResult as _SR
         from apps.students.models import Student, StudentEnrollment
@@ -939,8 +957,10 @@ class DivisionViewSet(viewsets.ModelViewSet):
         from rest_framework.exceptions import PermissionDenied
 
         division = self.get_object()
+        if not request.data.get('dry_run'):
+            division = Division.objects.select_for_update().get(pk=division.pk)
         user = request.user
-        if not (user.is_superuser or user_has_role(user, 'SYSADMIN') or user_has_permission(user, 'academic.manage')):
+        if not can_manage_all_classes(user):
             if user_has_role(user, 'HOD'):
                 scopes = get_user_scopes(user)
                 allowed = {str(d) for d in scopes.get('department_ids', [])}
@@ -1112,6 +1132,14 @@ class DivisionViewSet(viewsets.ModelViewSet):
 
         repeater_student_ids = set(request.data.get('repeater_student_ids') or [])
         repeater_teacher_id = request.data.get('repeater_teacher_id')
+        if repeater_teacher_id and user_has_role(user, 'COLLEGE_ADMIN') and not (
+            user.is_superuser or user_has_role(user, 'SYSADMIN')
+        ):
+            from rest_framework import serializers
+            from apps.faculty.models import assignable_faculty_users
+            teacher_id = serializers.UUIDField().run_validation(repeater_teacher_id)
+            if not assignable_faculty_users().exclude(pk=user.pk).filter(pk=teacher_id).exists():
+                raise serializers.ValidationError('Select an active teaching faculty member for the repeater class.')
         repeater_name = (request.data.get('repeater_division_name') or 'R').strip().upper()
 
         # Validate repeater student selections: only failed or fee-pending students in this class
@@ -1255,11 +1283,11 @@ class DivisionViewSet(viewsets.ModelViewSet):
             }, status=status.HTTP_200_OK)
 
     def perform_destroy(self, instance):
-        from apps.authentication.permissions import get_user_scopes, user_has_permission, user_has_role
+        from apps.authentication.permissions import get_user_scopes, user_has_role
         from rest_framework.exceptions import PermissionDenied, ValidationError
         from apps.students.models import StudentEnrollment
         user = self.request.user
-        if not (user.is_superuser or user_has_role(user, 'SYSADMIN') or user_has_permission(user, 'academic.manage')):
+        if not can_manage_all_classes(user):
             if user_has_role(user, 'HOD'):
                 scopes = get_user_scopes(user)
                 div_dept_id = str(instance.department_id)

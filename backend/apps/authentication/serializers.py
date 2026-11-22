@@ -123,11 +123,8 @@ class UserProfileSerializer(serializers.ModelSerializer):
 
     def get_roles(self, user):
         """Return active role assignments with permissions."""
-        assignments = (
-            RoleAssignment.objects.filter(user=user, status=RoleAssignment.Status.ACTIVE)
-            .select_related('role')
-            .order_by('-assigned_at')
-        )
+        from apps.authentication.permissions import get_active_role_assignments
+        assignments = get_active_role_assignments(user).order_by('-assigned_at')
 
         result = []
         for assignment in assignments:
@@ -239,8 +236,15 @@ class RoleAssignmentSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'assigned_at', 'revoked_at']
 
     def validate(self, attrs):
-        # F-S3-004: Validate scope for CLASS_TEACHER
         role = attrs.get('role') or getattr(self.instance, 'role', None)
+        if role and role.codename == 'COLLEGE_ADMIN':
+            user = attrs.get('user') or getattr(self.instance, 'user', None)
+            if user and (user.user_type == 'STUDENT' or user.role_assignments.filter(
+                role__codename='STUDENT', status='ACTIVE').exists()):
+                raise serializers.ValidationError({'user': 'Select a staff account for College Admin.'})
+            if attrs.get('department_id') or attrs.get('division_id'):
+                raise serializers.ValidationError('College Admin is a college-wide role.')
+        # F-S3-004: Validate scope for CLASS_TEACHER
         if role and getattr(role, 'codename', '') == 'CLASS_TEACHER':
             div_id = attrs.get('division_id') if 'division_id' in attrs else getattr(self.instance, 'division_id', None)
             if not div_id:

@@ -216,6 +216,7 @@ export function AuthProvider({ children }) {
    */
   const ROLE_PRIORITY = [
     'SYSADMIN',
+    'COLLEGE_ADMIN',
     'ADMIN_HEAD',
     'HOD',
     'CLASS_TEACHER',

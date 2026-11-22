@@ -26,7 +26,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from apps.audit.models import AuditLog
 from apps.audit.services import audit_log
 from apps.authentication.models import PasswordHistory, Role, RoleAssignment, User
-from apps.authentication.permissions import IsSysadmin
+from apps.authentication.permissions import IsSysadmin, user_has_permission
 from apps.authentication.serializers import (
     ChangePasswordSerializer,
     LoginSerializer,
@@ -452,7 +452,7 @@ class RoleAssignmentViewSet(viewsets.ModelViewSet):
                 reason='Class-teacher role assignment')
             serializer.instance = assignment
             return
-        assignment = serializer.save(status=status_active)
+        assignment = serializer.save(status=status_active, assigned_by=self.request.user)
         audit_log(
             request=self.request,
             actor=self.request.user,
@@ -509,10 +509,13 @@ class RoleAssignmentViewSet(viewsets.ModelViewSet):
         if not self._is_sysadmin(request.user):
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied('Only Sysadmin can revoke role assignments.')
-        assignment = self.get_object()
+        return self._revoke_assignment(request, self.get_object())
+
+    def _revoke_assignment(self, request, assignment):
         assignment.status = RoleAssignment.Status.REVOKED
         assignment.revoked_at = timezone.now()
-        assignment.save(update_fields=['status', 'revoked_at', 'updated_at'])
+        assignment.revoked_by = request.user
+        assignment.save(update_fields=['status', 'revoked_at', 'revoked_by', 'updated_at'])
 
         # F-S3-002: Clear stale Division.class_teacher on CT revocation.
         if assignment.role and assignment.role.codename == 'CLASS_TEACHER' and assignment.user_id:
@@ -531,6 +534,34 @@ class RoleAssignmentViewSet(viewsets.ModelViewSet):
         )
         return Response({'detail': f"Role '{assignment.role.name}' revoked successfully."}, status=status.HTTP_200_OK)
 
+    @action(detail=False, methods=['post'], url_path='faculty-membership')
+    @transaction.atomic
+    def faculty_membership(self, request):
+        from rest_framework import serializers
+        from rest_framework.exceptions import PermissionDenied, ValidationError
+        from apps.faculty.models import assignable_faculty_users
+        if not user_has_permission(request.user, 'faculty.role_manage'):
+            raise PermissionDenied()
+        user_id = serializers.UUIDField().run_validation(request.data.get('user_id'))
+        if 'enabled' not in request.data:
+            raise ValidationError({'enabled': 'Choose whether to assign or remove this role.'})
+        enabled = serializers.BooleanField().run_validation(request.data['enabled'])
+        target = assignable_faculty_users().exclude(pk=request.user.pk).select_for_update(of=('self',)).filter(pk=user_id).first()
+        if target is None:
+            raise ValidationError('Select an active teaching faculty member other than yourself.')
+        role = Role.objects.filter(codename='FACULTY', is_active=True).first()
+        if role is None:
+            raise ValidationError('Faculty role is not configured.')
+        active = RoleAssignment.objects.filter(user=target, role=role, status=RoleAssignment.Status.ACTIVE)
+        if enabled and not active.exists():
+            serializer = self.get_serializer(data={'user': target.pk, 'role': role.pk})
+            serializer.is_valid(raise_exception=True)
+            self.perform_create(serializer)
+        if not enabled:
+            for assignment in active:
+                self._revoke_assignment(request, assignment)
+        return Response({'enabled': enabled})
+
     @action(detail=False, methods=['get', 'post'], url_path='department-hods')
     def department_hods(self, request):
         """
@@ -548,12 +579,16 @@ class RoleAssignmentViewSet(viewsets.ModelViewSet):
 
         user = request.user
         scopes = get_user_scopes(user)
-        if not (scopes['is_system_wide'] or request.user.is_superuser):
+        delegated = not scopes['is_system_wide']
+        if delegated and not user_has_permission(user, 'faculty.role_manage'):
             return Response(
                 {'detail': 'Only Sysadmin can manage department HOD assignments.'},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        from apps.faculty.models import assignable_faculty_users
+        from rest_framework import serializers
+        candidates = assignable_faculty_users().exclude(pk=user.pk)
         hod_role, _ = Role.objects.get_or_create(codename='HOD', defaults={'name': 'Head of Department'})
         departments = Department.objects.all().order_by('name')
 
@@ -583,6 +618,13 @@ class RoleAssignmentViewSet(viewsets.ModelViewSet):
                 user_type=User.UserType.FACULTY, is_active=True
             ).order_by('username').values('id', 'username', 'email')
 
+            if delegated or request.query_params.get('faculty_only') == 'true':
+                from django.db.models import Exists, F, OuterRef
+                base = RoleAssignment.objects.filter(user_id=OuterRef('pk'), role__codename='FACULTY', status='ACTIVE')
+                faculty_users = candidates.annotate(has_faculty_role=Exists(base)).order_by('faculty_profile__display_name').values(
+                    'id', 'username', 'has_faculty_role', display_name=F('faculty_profile__display_name'),
+                    faculty_id=F('faculty_profile__id'),
+                )
             return Response({
                 'departments': dept_list,
                 'faculty_users': list(faculty_users),
@@ -596,12 +638,22 @@ class RoleAssignmentViewSet(viewsets.ModelViewSet):
             updated = []
             with transaction.atomic():
                 for item in assignments_data:
+                    if delegated:
+                        if not isinstance(item, dict) or 'user_id' not in item:
+                            raise serializers.ValidationError('Select a department and a faculty member or explicitly clear its HOD.')
+                        serializers.UUIDField().run_validation(item.get('department_id'))
+                        if item['user_id'] is not None:
+                            target_id = serializers.UUIDField().run_validation(item['user_id'])
+                            if not candidates.filter(pk=target_id).exists():
+                                raise serializers.ValidationError('Select an active teaching faculty member other than yourself.')
                     dept_id = item.get('department_id')
                     target_user_id = item.get('user_id')
                     if not dept_id:
                         continue
 
-                    dept = Department.objects.filter(id=dept_id).first()
+                    dept = Department.objects.select_for_update().filter(id=dept_id).first()
+                    if delegated and not dept:
+                        raise serializers.ValidationError('Unknown department.')
                     if not dept:
                         continue
 
@@ -627,7 +679,7 @@ class RoleAssignmentViewSet(viewsets.ModelViewSet):
                                     target_type='RoleAssignment',
                                     target_id=str(ca.id),
                                     target_display=f"HOD: {dept.code} <- {ca.user.username if ca.user else '?'}",
-                                    reason='Sysadmin department HOD replacement',
+                                    reason='Administrative department HOD replacement',
                                     description=f"Revoked HOD of {dept.name} ({dept.code}) from user '{ca.user.username if ca.user else '?'}'.",
                                 )
 
@@ -654,7 +706,7 @@ class RoleAssignmentViewSet(viewsets.ModelViewSet):
                             target_type='RoleAssignment',
                             target_id=str(assignment.id),
                             target_display=f"HOD: {dept.code} -> {target_user.username}",
-                            reason='Sysadmin department HOD assignment',
+                            reason='Administrative department HOD assignment',
                             description=f"Assigned HOD of {dept.name} ({dept.code}) to user '{target_user.username}'.",
                         )
 
@@ -677,7 +729,7 @@ class RoleAssignmentViewSet(viewsets.ModelViewSet):
                                 target_type='RoleAssignment',
                                 target_id=str(ca.id),
                                 target_display=f"HOD: {dept.code} <- {ca.user.username if ca.user else '?'}",
-                                reason='Sysadmin department HOD cleared',
+                                reason='Administrative department HOD cleared',
                                 description=f"Cleared HOD of {dept.name} ({dept.code}); revoked from '{ca.user.username if ca.user else '?'}'.",
                             )
 

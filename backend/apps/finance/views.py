@@ -562,7 +562,7 @@ class PaymentLedgerViewSet(viewsets.ModelViewSet):
         allowed = (
             request.user.is_superuser
             or scopes['is_system_wide']
-            or scopes['is_college_wide']
+            or 'ADMIN_HEAD' in scopes['roles']
             or 'ACCOUNTANT' in scopes['roles']
         )
         if not allowed:

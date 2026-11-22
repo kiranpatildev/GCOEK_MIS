@@ -1,36 +1,39 @@
 """
-ID-card data pack generation for the HOD portal.
+ID-card data pack generation for the HOD and College Admin portals.
 
-Builds the HOD-facing "ID Card Export" (read-only, no writes anywhere):
+Builds a read-only "ID Card Export" experience:
 
-- A summary of every first-year student of the HOD's department with their
-  lock state and photo/signature file status, so the HOD can see who is
-  ready and who still needs to upload / lock before an ID card can be made.
-- A downloadable ZIP (matching the institutional sample layout learned from
-  design/ folder):
+- A summary of the eligible students visible to the caller (lock state,
+  photo/signature file status, cohort, department and academic placement), so
+  staff can see who is ready and who still needs to upload / lock before an ID
+  card can be made.
+- A downloadable ZIP matching the institutional sample layout:
 
-      ID_Card_Data_<DEPT>_FY_<YYYYMMDD>_<HHMMSS>.zip
-      ├── ID_Card_Students_Data_<DEPT>_FY.xlsx     (full info sheet)
+      ID_Card_Data_<DEPT>_<COHORT>_<YYYYMMDD>_<HHMMSS>.zip
+      ├── ID_Card_Students_Data_<DEPT>_<COHORT>.xlsx
       └── FILES/
           └── <PRN>/
-              ├── <PRN>_photo.<jpg|jpeg|png>       (student's uploaded photo)
-              └── <PRN>_sign.<jpg|jpeg|png>        (student's uploaded signature)
+              ├── <PRN>_photo.<jpg|jpeg|png>
+              └── <PRN>_sign.<jpg|jpeg|png>
 
-Inclusion rules (deliberately strict — images are verified on-disk at
-export time, never trusted from the lock flag alone):
+Populations:
+- HOD portal: first-year students of the HOD's department only.
+- College Admin / Admin Head / Sysadmin: first-year + DSE students across all
+  departments (or one department when filtered), with FY/DSE cohort filters.
 
-- Only FIRST-YEAR students (current enrollment semester year_level == 1).
-- Only profile_locked == True students (the system only allows locking a
-  complete profile, but historically-locked rows may predate the photo /
-  signature requirement, so files are re-verified here).
-- A student is packaged only when a valid, existing PHOTO and SIGNATURE
-  file can be resolved. Everyone else stays out of the ZIP and is reported
-  in the summary instead (the page shows them as "Needs attention").
+Inclusion rules for image folders (deliberately strict — images are verified
+on-disk at export time, never trusted from the lock flag alone):
+- Only students whose profile is locked and whose PHOTO + SIGNATURE files are
+  present are packaged under FILES/.
+- The Excel sheet can either contain only fully-ready students (HOD mode) or
+  every selected student with status columns (college-wide mode). This keeps
+  the college data pack useful while never presenting an incomplete profile as
+  ready for card printing.
 
-Privacy policy: the Excel carries all informational fields stored about the
+Privacy policy: the Excel carries the informational fields stored about the
 student (identity, contact, address, parents, board history, academic
-placement). Aadhaar numbers and bank account details are encrypted PII and
-are intentionally EXCLUDED from the export.
+placement). Aadhaar numbers and bank account details are encrypted PII and are
+intentionally EXCLUDED from the export.
 """
 import datetime
 import io
@@ -38,11 +41,23 @@ import re
 import zipfile
 
 from django.core.files.storage import default_storage
+from django.db.models import Prefetch, Q
 
-from apps.students.models import Student
+from apps.academic_structure.models import Department
+from apps.students.models import Student, StudentEnrollment
 
 #: Documents that must physically exist for a student to be ID-card ready.
 REQUIRED_IMAGE_TYPES = ('PHOTO', 'SIGNATURE')
+
+COHORT_FY = 'FY'
+COHORT_DSE = 'DSE'
+COHORT_ALL = 'ALL'
+COHORT_CHOICES = (COHORT_FY, COHORT_DSE, COHORT_ALL)
+COHORT_LABELS = {
+    COHORT_FY: 'First Year',
+    COHORT_DSE: 'Direct Second Year',
+    COHORT_ALL: 'First Year + DSE',
+}
 
 #: Excel sheet — the canonical first-9 columns mirror the institutional
 #: sample (ID_Card_Students_Data_06_FY.xlsx), the rest extend it with every
@@ -64,6 +79,13 @@ EXCEL_COLUMNS = [
     'Photo File', 'Signature File',
 ]
 
+#: Extra columns appended only for the college-wide data sheet so the
+#: recipient can see why a row has no image folder.
+COLLEGE_EXTRA_COLUMNS = [
+    'Cohort', 'Current Year Level', 'Division', 'Roll No', 'Admission Year',
+    'Profile Locked', 'Export Status', 'Missing Items',
+]
+
 
 def _safe_token(value):
     """Filesystem-safe token (PRN / dept code) for archive paths / names."""
@@ -71,37 +93,104 @@ def _safe_token(value):
     return token or 'UNKNOWN'
 
 
-def id_card_students(department_ids):
+def current_enrollment(student):
+    """Return the student's current enrollment, using prefetched data when set."""
+    stamped = getattr(student, '_current_enrollment', None)
+    if stamped is not None:
+        return stamped
+    prefetched = getattr(student, 'current_enrollments', None)
+    if prefetched is not None:
+        return prefetched[0] if prefetched else None
+    return (
+        student.enrollments.filter(is_current=True)
+        .select_related('department', 'semester', 'division', 'program', 'academic_year')
+        .first()
+    )
+
+
+def student_cohort(student):
+    """Return 'FY' or 'DSE' for a student row."""
+    admission_type = str(student.admission_type or '').strip().upper()
+    if student.is_direct_second_year or admission_type == COHORT_DSE:
+        return COHORT_DSE
+    enrollment = current_enrollment(student)
+    if enrollment is not None and enrollment.semester_id and enrollment.semester.year_level == 1:
+        return COHORT_FY
+    return COHORT_FY if admission_type in ('', COHORT_FY, 'FIRST_YEAR') else admission_type
+
+
+def id_card_students(department_ids, cohort=COHORT_FY, search=''):
     """
-    First-year students for the given departments, fully prefetched.
+    Students for ID-card export, fully prefetched.
 
     Used by both the summary and the export actions so page and download
     always agree on the population ("Ready" count == FILES/ folder count).
-    ``department_ids=None`` means college-wide (Admin Head / Sysadmin) and
-    applies no department filter.
+
+    ``department_ids=None`` means college-wide (College Admin / Admin Head /
+    Sysadmin) and applies no department filter. ``cohort`` is FY, DSE or ALL.
+    DSE students are matched by the explicit lateral-entry flags and include
+    every current year (not only first year).
     """
-    base_filter = {
-        'is_active': True,
-        'enrollments__is_current': True,
-        'enrollments__semester__year_level': 1,
-    }
+    if cohort not in COHORT_CHOICES:
+        raise ValueError(f'Unsupported cohort: {cohort}')
+
+    qs = Student.objects.filter(is_active=True, enrollments__is_current=True)
     if department_ids is not None:
-        base_filter['enrollments__department_id__in'] = department_ids
+        qs = qs.filter(enrollments__department_id__in=department_ids)
+
+    if cohort == COHORT_FY:
+        qs = qs.filter(enrollments__semester__year_level=1)
+    elif cohort == COHORT_DSE:
+        qs = qs.filter(
+            Q(is_direct_second_year=True) | Q(admission_type__iexact=COHORT_DSE)
+        )
+    else:
+        qs = qs.filter(
+            Q(enrollments__semester__year_level=1)
+            | Q(is_direct_second_year=True)
+            | Q(admission_type__iexact=COHORT_DSE)
+        )
+
+    term = str(search or '').strip()
+    if term:
+        qs = qs.filter(
+            Q(display_name__icontains=term)
+            | Q(first_name__icontains=term)
+            | Q(last_name__icontains=term)
+            | Q(enrollment_no__icontains=term)
+            | Q(application_id__icontains=term)
+            | Q(enrollments__roll_number__icontains=term)
+        )
+
     return (
-        Student.objects.filter(**base_filter)
+        qs.select_related('personal_details', 'admission_year')
         .prefetch_related(
-            'personal_details',
             'guardians',
             'addresses',
             'board_records',
             'documents',  # Meta ordering (-version) keeps latest-first per type
-            'enrollments__department',
-            'enrollments__semester',
-            'enrollments__division',
+            Prefetch(
+                'enrollments',
+                queryset=StudentEnrollment.objects.filter(is_current=True).select_related(
+                    'department', 'semester', 'division', 'program', 'academic_year',
+                ),
+                to_attr='current_enrollments',
+            ),
         )
         .distinct()
-        .order_by('last_name', 'first_name')
+        .order_by('last_name', 'first_name', 'enrollment_no')
     )
+
+
+def department_options(department_ids):
+    """Active departments visible to the caller, for the filter dropdown."""
+    qs = Department.objects.filter(is_active=True).order_by('code', 'name')
+    if department_ids is not None:
+        qs = qs.filter(id__in=department_ids)
+    return [
+        {'id': str(dept.id), 'code': dept.code, 'name': dept.name}
+        for dept in qs
+    ]
 
 
 def latest_documents(student):
@@ -167,19 +256,50 @@ def classify_student(student):
     return {'status': status, 'photo': photo, 'signature': signature, 'missing': missing}
 
 
+def _row_snapshot(student):
+    """Shared per-student fields for summary rows and Excel status columns."""
+    enrollment = current_enrollment(student)
+    personal = getattr(student, 'personal_details', None)
+    division = enrollment.division if enrollment is not None else None
+    cohort = student_cohort(student)
+    return {
+        'enrollment': enrollment,
+        'personal': personal,
+        'division': division,
+        'cohort': cohort,
+        'cohort_label': COHORT_LABELS.get(cohort, cohort),
+        'department_code': (enrollment.department.code if enrollment is not None else '') or '',
+        'department_name': (enrollment.department.name if enrollment is not None else '') or '',
+        'program_code': (enrollment.program.code if enrollment is not None and enrollment.program else '') or '',
+        'division_name': (division.name if division is not None else '') or '',
+        'semester_number': (enrollment.semester.number if enrollment is not None else None),
+        'year_level': (enrollment.semester.year_level if enrollment is not None else None),
+        'roll_number': (enrollment.roll_number if enrollment is not None else '') or '',
+        'admission_year_code': (
+            enrollment.academic_year.code if enrollment is not None and enrollment.academic_year else ''
+        ) or (student.admission_year.code if student.admission_year else ''),
+        'email': (personal.student_email if personal is not None else '') or '',
+        'mobile': (personal.student_mobile if personal is not None else '') or '',
+    }
+
+
 def build_summary(students):
     """
-    Page payload for the HOD ID-card screen: aggregate counters plus the
+    Page payload for the ID-card screen: aggregate counters plus the
     per-student rows (sorted worst-offenders first: LOCKED_INCOMPLETE,
     then PENDING, then READY).
     """
     rows = []
-    counts = {'total': 0, 'locked': 0, 'not_locked': 0, 'ready': 0, 'locked_incomplete': 0}
+    counts = {
+        'total': 0, 'locked': 0, 'not_locked': 0, 'ready': 0,
+        'locked_incomplete': 0, 'fy': 0, 'dse': 0,
+    }
     order = {'LOCKED_INCOMPLETE': 0, 'PENDING': 1, 'READY': 2}
     departments = {}
 
     for student in students:
         state = classify_student(student)
+        snapshot = _row_snapshot(student)
         counts['total'] += 1
         if student.profile_locked:
             counts['locked'] += 1
@@ -189,24 +309,32 @@ def build_summary(students):
             counts['ready'] += 1
         elif state['status'] == 'LOCKED_INCOMPLETE':
             counts['locked_incomplete'] += 1
+        if snapshot['cohort'] == COHORT_DSE:
+            counts['dse'] += 1
+        else:
+            counts['fy'] += 1
 
-        enrollment = student._current_enrollment if hasattr(student, '_current_enrollment') else None
-        if enrollment is None:
-            enrollment = next(
-                (e for e in student.enrollments.all() if e.is_current), None)
+        enrollment = snapshot['enrollment']
         if enrollment is not None and enrollment.department_id:
             departments[enrollment.department_id] = (
                 enrollment.department.code or '', enrollment.department.name or '')
-        division = enrollment.division if enrollment else None
 
         rows.append({
             'id': str(student.id),
             'prn': student.enrollment_no or student.application_id or '',
             'display_name': student.display_name,
-            'department_code': (enrollment.department.code if enrollment else '') or '',
-            'division_name': (division.name if division else '') or '',
-            'semester_number': (enrollment.semester.number if enrollment else None),
-            'roll_number': (enrollment.roll_number if enrollment else '') or '',
+            'department_code': snapshot['department_code'],
+            'department_name': snapshot['department_name'],
+            'program_code': snapshot['program_code'],
+            'cohort': snapshot['cohort'],
+            'cohort_label': snapshot['cohort_label'],
+            'division_name': snapshot['division_name'],
+            'semester_number': snapshot['semester_number'],
+            'year_level': snapshot['year_level'],
+            'roll_number': snapshot['roll_number'],
+            'admission_year_code': snapshot['admission_year_code'],
+            'email': snapshot['email'],
+            'mobile': snapshot['mobile'],
             'profile_locked': student.profile_locked,
             'profile_locked_at': (
                 student.profile_locked_at.isoformat() if student.profile_locked_at else None),
@@ -263,11 +391,16 @@ def _address_parts(student):
     )
 
 
-def _xlsx_bytes(students, photo_map):
-    """Render the info sheet for the ready students (openpyxl, in memory)."""
+def _xlsx_bytes(students, photo_map, include_status=False, packaged_ids=None):
+    """Render the info sheet for the selected students (openpyxl, in memory)."""
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
+
+    columns = EXCEL_COLUMNS + (COLLEGE_EXTRA_COLUMNS if include_status else [])
+    packaged_ids = (
+        {student.id for student in students} if packaged_ids is None else set(packaged_ids)
+    )
 
     workbook = Workbook()
     sheet = workbook.active
@@ -275,7 +408,7 @@ def _xlsx_bytes(students, photo_map):
 
     header_font = Font(bold=True, color='FFFFFF')
     header_fill = PatternFill(start_color='1E3A8A', end_color='1E3A8A', fill_type='solid')
-    for col_idx, label in enumerate(EXCEL_COLUMNS, start=1):
+    for col_idx, label in enumerate(columns, start=1):
         cell = sheet.cell(row=1, column=col_idx, value=label)
         cell.font = header_font
         cell.fill = header_fill
@@ -283,8 +416,11 @@ def _xlsx_bytes(students, photo_map):
 
     row_no = 1
     for student in students:
-        documents = latest_documents(student)
-        personal = getattr(student, 'personal_details', None)
+        documents = photo_map.get(student.id)
+        if documents is None:
+            documents = latest_documents(student)
+        snapshot = _row_snapshot(student)
+        personal = snapshot['personal']
         address = _address_parts(student)
         guardians = {g.relationship: g for g in student.guardians.all()}
         father = guardians.get('FATHER')
@@ -292,11 +428,10 @@ def _xlsx_bytes(students, photo_map):
         ssc = next((b for b in student.board_records.all() if b.level == 'SSC'), None)
         senior = next(
             (b for b in student.board_records.all() if b.level in ('HSC', 'DIPLOMA')), None)
-        enrollment = next(
-            (e for e in student.enrollments.all() if e.is_current), None)
+        enrollment = snapshot['enrollment']
 
-        photo_doc = photo_map.get(student.id, {}).get('PHOTO')
-        sign_doc = photo_map.get(student.id, {}).get('SIGNATURE')
+        photo_doc = documents.get('PHOTO') if student.id in packaged_ids else None
+        sign_doc = documents.get('SIGNATURE') if student.id in packaged_ids else None
         prn = _safe_token(student.enrollment_no or student.application_id or student.id)
 
         birth = ''
@@ -317,7 +452,7 @@ def _xlsx_bytes(students, photo_map):
             student.enrollment_no or '',
             student.application_id or '',
             student.display_name or '',
-            (enrollment.department.name if enrollment else '') or '',
+            (enrollment.department.name if enrollment else '') or snapshot['department_name'],
             birth,
             (personal.student_email if personal is not None else '') or '',
             (personal.student_mobile if personal is not None else '') or '',
@@ -359,11 +494,23 @@ def _xlsx_bytes(students, photo_map):
             f'{prn}_photo.{_safe_token(photo_doc.file_path.rsplit(".", 1)[-1]) if photo_doc is not None else ""}'.rstrip('.'),
             f'{prn}_sign.{_safe_token(sign_doc.file_path.rsplit(".", 1)[-1]) if sign_doc is not None else ""}'.rstrip('.'),
         ]
+        if include_status:
+            state = classify_student(student)
+            values.extend([
+                snapshot['cohort_label'],
+                snapshot['year_level'] if snapshot['year_level'] is not None else '',
+                snapshot['division_name'],
+                snapshot['roll_number'],
+                snapshot['admission_year_code'],
+                'Yes' if student.profile_locked else 'No',
+                state['status'],
+                ', '.join(state['missing']),
+            ])
         for col_idx, value in enumerate(values, start=1):
             sheet.cell(row=row_no, column=col_idx, value=value)
 
     # Reasonable column widths (bounded so nothing becomes a megabyte-wide monolith).
-    for col_idx, label in enumerate(EXCEL_COLUMNS, start=1):
+    for col_idx, label in enumerate(columns, start=1):
         width = max(len(str(label)) + 2, 12)
         sheet.column_dimensions[get_column_letter(col_idx)].width = min(width, 42)
 
@@ -372,63 +519,124 @@ def _xlsx_bytes(students, photo_map):
     return out.getvalue()
 
 
-def build_export_zip(students):
+def _dept_token(students):
+    codes = sorted({
+        snapshot['department_code'].upper()
+        for snapshot in (_row_snapshot(student) for student in students)
+        if snapshot['department_code']
+    })
+    return _safe_token(codes[0]) if len(codes) == 1 else 'ALL'
+
+
+def _cohort_token(cohort):
+    return 'FY_DSE' if cohort == COHORT_ALL else _safe_token(cohort)
+
+
+def _skipped_reason(state):
+    return {
+        'reason': state['status'],
+        'missing': state['missing'],
+    }
+
+
+def write_export_zip(students, target, cohort=COHORT_FY, include_all_rows=False):
     """
-    Build the ZIP for a first-year, already-department-scoped queryset.
+    Write the ID-card ZIP to an open binary file object.
 
-    Returns (zip_filename, zip_bytes, report) where report keeps the counts
-    and the skip list so the caller can surface them on the page and in the
-    audit trail. Students without both valid files are skipped here and
-    reported — they are never silently dropped.
+    Returns ``(zip_name, report)``. The caller can stream a temporary file to
+    the browser instead of holding the whole archive in memory.
+
+    ``include_all_rows``:
+      - False (HOD mode): Excel contains only fully-ready students; image
+        folders contain the same set.
+      - True (college-wide mode): Excel contains every selected student with
+        status columns; image folders still contain only fully-ready profiles.
     """
-    ready, skipped = [], []
-    for student in students:
-        state = classify_student(student)
-        if state['status'] == 'READY':
-            ready.append(student)
-        else:
-            skipped.append({
-                'prn': student.enrollment_no or student.application_id or '',
-                'name': student.display_name,
-                'reason': state['status'],
-                'missing': state['missing'],
-            })
+    students = list(students)
+    states = {student.id: classify_student(student) for student in students}
+    ready = [student for student in students if states[student.id]['status'] == 'READY']
+    excel_students = students if include_all_rows else ready
+    photo_map = {student.id: latest_documents(student) for student in excel_students}
+    packaged_ids = {student.id for student in ready}
 
-    primary_dept = ''
-    for student in ready:
-        enrollment = next((e for e in student.enrollments.all() if e.is_current), None)
-        if enrollment is not None and enrollment.department_id:
-            primary_dept = enrollment.department.code or ''
-            break
-    dept_token = _safe_token(primary_dept.upper() if primary_dept else 'ALL')
+    excel_bytes = _xlsx_bytes(
+        excel_students,
+        photo_map,
+        include_status=include_all_rows,
+        packaged_ids=packaged_ids,
+    )
 
+    dept_token = _dept_token(students)
+    cohort_token = _cohort_token(cohort)
     now = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
-    excel_name = f'ID_Card_Students_Data_{dept_token}_FY.xlsx'
-    zip_name = f'ID_Card_Data_{dept_token}_FY_{now}.zip'
+    excel_name = f'ID_Card_Students_Data_{dept_token}_{cohort_token}.xlsx'
+    zip_name = f'ID_Card_Data_{dept_token}_{cohort_token}_{now}.zip'
 
-    photo_map = {s.id: latest_documents(s) for s in ready}
-    excel_bytes = _xlsx_bytes(ready, photo_map)
-
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+    packed_ids = set()
+    file_errors = {}
+    with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(excel_name, excel_bytes)
         for student in ready:
+            documents = photo_map.get(student.id) or latest_documents(student)
             prn = _safe_token(student.enrollment_no or student.application_id or student.id)
-            for doc_type, label in (('PHOTO', 'photo'), ('SIGNATURE', 'sign')):
-                doc = photo_map.get(student.id, {}).get(doc_type)
-                if doc is None or not _file_on_disk(doc):
-                    continue  # raced-away file: stay consistent with the Excel rows
-                ext = _safe_token(doc.file_path.rsplit('.', 1)[-1]) if '.' in (doc.file_path or '') else 'jpg'
-                with default_storage.open(doc.file_path, 'rb') as stored:
-                    payload = stored.read()
-                archive.writestr(f'FILES/{prn}/{prn}_{label}.{ext}', payload)
+            payloads = []
+            try:
+                for doc_type, label in (('PHOTO', 'photo'), ('SIGNATURE', 'sign')):
+                    doc = documents.get(doc_type)
+                    if doc is None or not _file_on_disk(doc):
+                        raise FileNotFoundError(f'{doc_type} file missing')
+                    ext = (
+                        _safe_token(doc.file_path.rsplit('.', 1)[-1])
+                        if '.' in (doc.file_path or '') else 'jpg'
+                    )
+                    with default_storage.open(doc.file_path, 'rb') as stored:
+                        payloads.append((f'FILES/{prn}/{prn}_{label}.{ext}', stored.read()))
+            except Exception:
+                # Never write half a student pack; report the raced-away file.
+                file_errors[student.id] = 'FILE_MISSING'
+                continue
+            for archive_name, payload in payloads:
+                archive.writestr(archive_name, payload)
+            packed_ids.add(student.id)
+
+    skipped_students = []
+    for student in students:
+        if student.id in packed_ids:
+            continue
+        state = states[student.id]
+        snapshot = _row_snapshot(student)
+        reason = _skipped_reason(state)
+        if student.id in file_errors:
+            reason = {'reason': 'FILE_MISSING', 'missing': list(REQUIRED_IMAGE_TYPES)}
+        skipped_students.append({
+            'prn': student.enrollment_no or student.application_id or '',
+            'name': student.display_name,
+            'department_code': snapshot['department_code'],
+            'cohort': snapshot['cohort'],
+            **reason,
+        })
 
     report = {
-        'included': len(ready),
-        'skipped': len(skipped),
-        'skipped_students': skipped,
+        'included': len(packed_ids),
+        'skipped': len(students) - len(packed_ids),
+        'total': len(students),
+        'excel_rows': len(excel_students),
+        'skipped_students': skipped_students,
         'excel_name': excel_name,
         'zip_name': zip_name,
         'department_code': dept_token,
+        'cohort': cohort_token,
     }
+    try:
+        target.seek(0)
+    except Exception:
+        pass
+    return zip_name, report
+
+
+def build_export_zip(students, cohort=COHORT_FY, include_all_rows=False):
+    """In-memory helper used by tests and small callers."""
+    buffer = io.BytesIO()
+    zip_name, report = write_export_zip(
+        students, buffer, cohort=cohort, include_all_rows=include_all_rows)
     return zip_name, buffer.getvalue(), report

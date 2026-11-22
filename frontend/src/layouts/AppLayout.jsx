@@ -44,6 +44,22 @@ const NAV_CONFIG = {
       },
     ],
   },
+  COLLEGE_ADMIN: {
+    sections: [{
+      label: 'COLLEGE ADMIN',
+      links: [
+        { to: '/dashboard', label: 'College Overview', icon: LayoutDashboard },
+        { to: '/students', label: 'Student Directory', icon: Users },
+        { to: '/college/id-card-export', label: 'ID Card Export', icon: IdCard },
+        { to: '/department/students-admin', label: 'Change Password & Unlock Profile', icon: Lock },
+        { to: '/college/faculty-roles', label: 'Faculty Roles', icon: UserCog },
+        { to: '/department/classes', label: 'Class Management', icon: GraduationCap },
+        { to: '/mark-eligible', label: 'Class Promotion', icon: ClipboardList },
+        { to: '/admissions/import', label: 'Student Import', icon: FolderOpen },
+        { to: '/profile/security', label: 'Account Security', icon: Shield },
+      ],
+    }],
+  },
   ADMIN_HEAD: {
     sections: [
       {
@@ -51,6 +67,7 @@ const NAV_CONFIG = {
         links: [
           { to: '/admissions/import', label: 'Government Excel Ingestion', icon: FolderOpen },
           { to: '/students', label: 'Student Directory & Filters', icon: Users },
+          { to: '/college/id-card-export', label: 'ID Card Export', icon: IdCard },
           { to: '/classes', label: 'Class Divisions & Batches', icon: GraduationCap },
           { to: '/admin/audit', label: 'Verification Audit Trail', icon: ClipboardList },
           { to: '/admissions/import', label: 'Services & Requests', icon: FileText },
@@ -194,6 +211,7 @@ function getNavRole(activeRole, user) {
   // of relying on array order from /auth/me/ (which is -assigned_at).
   const ROLE_PRIORITY = [
     'SYSADMIN',
+    'COLLEGE_ADMIN',
     'ADMIN_HEAD',
     'HOD',
     'CLASS_TEACHER',

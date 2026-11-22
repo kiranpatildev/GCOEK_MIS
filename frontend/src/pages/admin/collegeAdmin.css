@@ -1,0 +1,993 @@
+.college-panel { display: grid; gap: 1rem; }
+.college-section { padding: 1.25rem; min-width: 0; overflow-x: auto; }
+.college-section h2 { font-size: 1.1rem; margin: 0 0 1rem; }
+.college-filters { display: flex; align-items: end; flex-wrap: wrap; gap: .875rem; }
+.college-filters label { display: grid; gap: .35rem; font-weight: 600; }
+.college-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 1rem; margin: 0; }
+.college-metrics dt { color: #475569; }
+.college-metrics dd { margin: .25rem 0 0; font-size: 1.65rem; font-weight: 700; }
+.college-section table { width: 100%; border-collapse: collapse; }
+.college-section td, .college-section th { text-align: left; padding: .5rem; border-bottom: 1px solid #e2e8f0; }
+
+/* ------------------------------------------------------------------
+   Faculty Roles page
+   ------------------------------------------------------------------ */
+.faculty-role-card {
+  background: var(--edvana-card-bg);
+  border: 1px solid var(--edvana-border);
+  border-radius: var(--edvana-radius-lg);
+  box-shadow: var(--edvana-shadow-card);
+  min-inline-size: 0;
+  margin: 0 0 1.5rem;
+  padding: 0;
+  overflow: hidden;
+}
+
+.faculty-role-card:disabled { opacity: 1; }
+
+.faculty-role-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: 1.25rem 1.5rem;
+  border-bottom: 1px solid var(--edvana-border);
+  background: linear-gradient(135deg, var(--edvana-brand-soft) 0%, transparent 65%);
+}
+
+.faculty-role-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.75rem;
+  background: var(--edvana-brand);
+  color: var(--edvana-brand-foreground);
+}
+
+.faculty-role-header h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--edvana-text-primary);
+}
+
+.faculty-role-header p {
+  margin: 0.2rem 0 0;
+  font-size: 0.8rem;
+  color: var(--edvana-text-muted);
+}
+
+.faculty-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-left: auto;
+  padding: 0.35rem 0.7rem;
+  border-radius: 9999px;
+  border: 1px solid var(--edvana-brand-soft-border);
+  background: var(--edvana-brand-soft);
+  color: var(--edvana-brand);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.faculty-role-body {
+  display: grid;
+  gap: 1.5rem;
+  padding: 1.5rem;
+}
+
+.faculty-role-step { display: grid; gap: 0.75rem; }
+
+.faculty-step-title {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.faculty-step-title > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--edvana-brand-soft-border);
+  background: var(--edvana-brand-soft);
+  color: var(--edvana-brand);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.faculty-step-title h3 {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--edvana-text-primary);
+}
+
+.faculty-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  align-items: start;
+  gap: 1rem;
+}
+
+.faculty-field {
+  display: grid;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--edvana-text-secondary);
+}
+
+.faculty-field .edvana-input { font-weight: 400; }
+
+.faculty-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--edvana-text-muted);
+}
+
+.faculty-hint svg { flex: none; margin-top: 0.1rem; }
+
+.faculty-hint.is-warning {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--edvana-warning-border);
+  border-radius: var(--edvana-radius-md);
+  background: var(--edvana-warning-soft);
+  color: #b45309;
+}
+
+.dark .faculty-hint.is-warning,
+[data-theme="dark"] .faculty-hint.is-warning {
+  color: var(--edvana-warning);
+}
+
+.faculty-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px dashed var(--edvana-border);
+  border-radius: var(--edvana-radius-md);
+  background: var(--edvana-panel-bg);
+}
+
+.faculty-summary.has-assignment {
+  border-style: solid;
+  border-color: var(--edvana-brand-soft-border);
+  background: var(--edvana-brand-soft);
+}
+
+.faculty-summary-main { display: grid; gap: 0.15rem; }
+
+.faculty-summary-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--edvana-text-muted);
+}
+
+.faculty-summary strong {
+  font-size: 0.95rem;
+  color: var(--edvana-text-primary);
+}
+
+.faculty-summary-scope {
+  font-size: 0.78rem;
+  color: var(--edvana-text-muted);
+}
+
+.faculty-person-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid var(--edvana-border);
+  border-radius: 9999px;
+  background: var(--edvana-card-bg);
+  color: var(--edvana-text-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.faculty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--edvana-border);
+}
+
+.faculty-actions > p {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--edvana-text-muted);
+}
+
+.faculty-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.faculty-alert {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--edvana-danger-border);
+  border-radius: var(--edvana-radius-md);
+  background: var(--edvana-danger-soft);
+  color: var(--edvana-danger);
+  font-size: 0.85rem;
+}
+
+.faculty-alert.is-success {
+  border-color: var(--edvana-success-border);
+  background: var(--edvana-success-soft);
+  color: var(--edvana-success);
+}
+
+.faculty-alert > span { flex: 1; }
+
+.faculty-loading {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--edvana-border);
+  border-radius: var(--edvana-radius-lg);
+  background: var(--edvana-card-bg);
+  color: var(--edvana-text-muted);
+  font-size: 0.875rem;
+}
+
+@media (max-width: 640px) {
+  .faculty-role-header { flex-wrap: wrap; }
+  .faculty-scope-pill { margin-left: 0; }
+  .faculty-action-buttons { width: 100%; }
+  .faculty-action-buttons .edvana-btn { flex: 1; }
+}
+
+/* ------------------------------------------------------------------
+   College Overview page
+   ------------------------------------------------------------------ */
+.overview-banner-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 0.7rem;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.overview-banner-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+/* Overview cards --------------------------------------------------- */
+.overview-card {
+  min-width: 0;
+  overflow: hidden;
+  background: var(--edvana-card-bg);
+  border: 1px solid var(--edvana-border);
+  border-radius: var(--edvana-radius-lg);
+  box-shadow: var(--edvana-shadow-card);
+}
+
+.overview-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  padding: 1.15rem 1.35rem 0.95rem;
+  border-bottom: 1px solid var(--edvana-border);
+  background: var(--edvana-card-bg);
+}
+
+.overview-card-head h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--edvana-text-primary);
+  transition: color var(--motion-fast) ease;
+}
+
+.overview-card:hover .overview-card-head h2,
+.overview-card:focus-within .overview-card-head h2 {
+  color: var(--edvana-brand);
+}
+
+.overview-card-head p {
+  margin: 0.2rem 0 0;
+  font-size: 0.76rem;
+  color: var(--edvana-text-muted);
+}
+
+.overview-card-body { padding: 1.15rem 1.35rem 1.25rem; }
+
+.overview-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 1rem;
+}
+
+.overview-stat-card .overview-card-body { background: var(--edvana-panel-bg); }
+
+.overview-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.overview-metric {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+  padding: 1rem 1.1rem;
+  background: var(--edvana-card-bg);
+  border: 1px solid var(--edvana-border);
+  border-radius: var(--edvana-radius-lg);
+  box-shadow: var(--edvana-shadow-card);
+}
+
+.overview-metric-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--edvana-text-muted);
+}
+
+.overview-metric-value {
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--edvana-text-primary);
+}
+
+.overview-money-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.overview-money-strip > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 1rem 1.1rem;
+  background: var(--edvana-card-bg);
+  border: 1px solid var(--edvana-border);
+  border-radius: var(--edvana-radius-lg);
+  box-shadow: var(--edvana-shadow-card);
+}
+
+.overview-money-strip span {
+  font-size: 0.76rem;
+  color: var(--edvana-text-muted);
+}
+
+.overview-money-strip strong {
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--edvana-text-primary);
+}
+
+.overview-money-strip strong.due { color: var(--edvana-danger); }
+
+/* Filter card ------------------------------------------------------ */
+.overview-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem;
+}
+
+.overview-field {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--edvana-text-muted);
+}
+
+.overview-field .edvana-input {
+  width: 100%;
+  font-weight: 400;
+}
+
+.overview-input-with-icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.overview-input-with-icon svg {
+  position: absolute;
+  left: 0.7rem;
+  color: var(--edvana-text-muted);
+  pointer-events: none;
+}
+
+.overview-input-with-icon .edvana-input { padding-left: 2.1rem; }
+
+/* Lower three-card row --------------------------------------------- */
+.overview-lower-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 1rem;
+}
+
+.overview-lower-grid .overview-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.overview-lower-grid .overview-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.overview-lower-grid .overview-assignment-footer { margin-top: auto; }
+
+.overview-detail-list { margin: 0; }
+
+.overview-detail-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--edvana-border);
+}
+
+.overview-detail-row:first-child { padding-top: 0; }
+.overview-detail-row:last-child { border-bottom: 0; }
+
+.overview-detail-row dt {
+  font-size: 0.79rem;
+  color: var(--edvana-text-muted);
+}
+
+.overview-detail-row dd {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--edvana-text-primary);
+}
+
+.overview-assignment-footer {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--edvana-border);
+}
+
+.overview-detail-footer-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--edvana-text-muted);
+}
+
+.overview-footer-link {
+  justify-self: start;
+  font-size: 0.8rem;
+}
+
+/* Tables ----------------------------------------------------------- */
+.overview-table-wrap { overflow-x: auto; }
+
+.overview-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.82rem;
+}
+
+.overview-table th,
+.overview-table td {
+  padding: 0.6rem 0.7rem;
+  border-bottom: 1px solid var(--edvana-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.overview-table thead th {
+  background: var(--edvana-panel-bg);
+  color: var(--edvana-text-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.overview-table tbody th {
+  font-weight: 600;
+  color: var(--edvana-text-primary);
+}
+
+.overview-table tbody tr:hover { background: var(--edvana-brand-soft); }
+
+.overview-table tfoot th,
+.overview-table tfoot td {
+  border-bottom: 0;
+  background: var(--edvana-panel-bg);
+  color: var(--edvana-text-primary);
+  font-weight: 700;
+}
+
+.overview-table th.num,
+.overview-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.overview-branch-code {
+  display: inline-flex;
+  padding: 0.15rem 0.45rem;
+  border-radius: 0.4rem;
+  background: var(--edvana-brand-soft);
+  color: var(--edvana-brand);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.overview-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--edvana-border);
+  border-radius: 9999px;
+  background: var(--edvana-panel-bg);
+  color: var(--edvana-text-secondary);
+  font-size: 0.7rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.overview-badge.warning {
+  border-color: var(--edvana-warning-border);
+  background: var(--edvana-warning-soft);
+  color: #b45309;
+}
+
+.overview-badge.success {
+  border-color: var(--edvana-success-border);
+  background: var(--edvana-success-soft);
+  color: var(--edvana-success);
+}
+
+.dark .overview-badge.warning,
+[data-theme="dark"] .overview-badge.warning { color: var(--edvana-warning); }
+
+.overview-count-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--edvana-brand-soft-border);
+  border-radius: 9999px;
+  background: var(--edvana-brand-soft);
+  color: var(--edvana-brand);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.overview-link {
+  color: var(--edvana-brand);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.overview-link:hover { text-decoration: underline; }
+
+.overview-muted {
+  color: var(--edvana-text-muted);
+  font-style: italic;
+}
+
+.overview-table .mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  color: var(--edvana-text-secondary);
+}
+
+/* Unpaid students -------------------------------------------------- */
+.unpaid-filters {
+  display: grid;
+  grid-template-columns: minmax(14rem, 2fr) minmax(10rem, 1fr) auto;
+  align-items: end;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.overview-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  font-size: 0.78rem;
+  color: var(--edvana-text-muted);
+}
+
+.overview-pagination > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.overview-card-head .edvana-btn,
+.overview-pagination .edvana-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+/* Imports and activity lists --------------------------------------- */
+.overview-list,
+.overview-activity {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.overview-import-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.7rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--edvana-border);
+}
+
+.overview-import-row:last-child { border-bottom: 0; }
+.overview-import-row > svg { flex: none; color: var(--edvana-brand); }
+
+.overview-import-main {
+  display: grid;
+  flex: 1 1 8rem;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.overview-import-main strong {
+  overflow: hidden;
+  font-size: 0.82rem;
+  color: var(--edvana-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overview-import-main span {
+  font-size: 0.72rem;
+  color: var(--edvana-text-muted);
+}
+
+.overview-activity li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 0.65rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--edvana-border);
+}
+
+.overview-activity li:last-child { border-bottom: 0; }
+
+.overview-activity-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-top: 0.4rem;
+  border-radius: 50%;
+  background: var(--edvana-brand);
+  box-shadow: 0 0 0 3px var(--edvana-brand-soft);
+}
+
+.overview-activity strong {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--edvana-text-primary);
+}
+
+.overview-activity-meta {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--edvana-text-muted);
+}
+
+.overview-activity time {
+  grid-column: 2;
+  font-size: 0.68rem;
+  color: var(--edvana-text-muted);
+}
+
+.overview-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+/* States ----------------------------------------------------------- */
+.overview-alert {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--edvana-danger-border);
+  border-radius: var(--edvana-radius-md);
+  background: var(--edvana-danger-soft);
+  color: var(--edvana-danger);
+  font-size: 0.85rem;
+}
+
+.overview-alert > span { flex: 1; }
+
+.overview-loading {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 1.25rem 1.35rem;
+  border: 1px solid var(--edvana-border);
+  border-radius: var(--edvana-radius-lg);
+  background: var(--edvana-card-bg);
+  color: var(--edvana-text-muted);
+  font-size: 0.875rem;
+}
+
+.overview-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--edvana-text-muted);
+  font-size: 0.82rem;
+}
+
+.overview-empty.compact { padding: 1.5rem 1rem; }
+.overview-empty svg { color: var(--edvana-text-muted); }
+
+.overview-empty strong {
+  font-size: 0.9rem;
+  color: var(--edvana-text-primary);
+}
+
+@media (max-width: 1200px) {
+  .overview-lower-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 1050px) {
+  .overview-metric-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 900px) {
+  .overview-lower-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 760px) {
+  .overview-card-head { padding: 1rem; }
+  .overview-card-body { padding: 1rem; }
+  .unpaid-filters { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 520px) {
+  .overview-metrics { grid-template-columns: 1fr; }
+  .overview-money-strip { grid-template-columns: 1fr; }
+  .overview-banner-btn { width: 100%; justify-content: center; }
+}
+
+/* ------------------------------------------------------------------
+   College Overview micro-interactions
+   ------------------------------------------------------------------ */
+@keyframes overview-card-rise {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Card accent line: gray at rest, blue on hover / press / focus */
+.overview-card,
+.overview-metric,
+.overview-money-strip > div {
+  position: relative;
+  transition:
+    transform var(--motion-base) var(--motion-ease-out),
+    box-shadow var(--motion-base) var(--motion-ease-out),
+    border-color var(--motion-fast) ease;
+}
+
+.overview-card::after,
+.overview-metric::after,
+.overview-money-strip > div::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  border-radius: 0 0 var(--edvana-radius-lg) var(--edvana-radius-lg);
+  background: var(--edvana-border);
+  transition: background-color var(--motion-base) ease;
+  pointer-events: none;
+}
+
+.overview-card:hover::after,
+.overview-card:active::after,
+.overview-card:focus-within::after,
+.overview-metric:hover::after,
+.overview-metric:active::after,
+.overview-money-strip > div:hover::after,
+.overview-money-strip > div:active::after {
+  background: var(--edvana-brand);
+}
+
+/* Grouped stat cards already contain individual tiles with their own lines. */
+.overview-stat-card::after { display: none; }
+
+/* Lift only the standalone tiles and the bottom-row cards. */
+.overview-metric:hover,
+.overview-money-strip > div:hover,
+.overview-lower-grid .overview-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.1);
+}
+
+.dark .overview-metric:hover,
+.dark .overview-money-strip > div:hover,
+.dark .overview-lower-grid .overview-card:hover,
+[data-theme="dark"] .overview-metric:hover,
+[data-theme="dark"] .overview-money-strip > div:hover,
+[data-theme="dark"] .overview-lower-grid .overview-card:hover {
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+
+.overview-metric:active,
+.overview-money-strip > div:active,
+.overview-lower-grid .overview-card:active {
+  transform: translateY(0) scale(0.995);
+}
+
+/* Value hover cue */
+.overview-metric-value,
+.overview-money-strip strong {
+  transition: color var(--motion-fast) ease;
+  animation: overview-value-pop var(--motion-base) var(--motion-ease-out) backwards;
+}
+
+@keyframes overview-value-pop {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.overview-metric:hover .overview-metric-value,
+.overview-money-strip > div:hover strong {
+  color: var(--edvana-brand);
+}
+
+.overview-money-strip > div:hover strong.due { color: var(--edvana-danger); }
+
+/* Page-load cascade */
+.overview-metric-grid > .overview-card,
+main.edvana-banner-overlap > .overview-card,
+.overview-lower-grid > .overview-card {
+  animation: overview-card-rise var(--motion-slow) var(--motion-ease-out) backwards;
+}
+
+.overview-metric-grid > .overview-card:nth-child(1) { animation-delay: 0ms; }
+.overview-metric-grid > .overview-card:nth-child(2) { animation-delay: 60ms; }
+main.edvana-banner-overlap > .overview-card:nth-of-type(1) { animation-delay: 110ms; }
+main.edvana-banner-overlap > .overview-card:nth-of-type(2) { animation-delay: 150ms; }
+main.edvana-banner-overlap > .overview-card:nth-of-type(3) { animation-delay: 190ms; }
+.overview-lower-grid > .overview-card:nth-child(1) { animation-delay: 230ms; }
+.overview-lower-grid > .overview-card:nth-child(2) { animation-delay: 270ms; }
+.overview-lower-grid > .overview-card:nth-child(3) { animation-delay: 310ms; }
+
+/* Banner refresh button */
+.overview-banner-btn {
+  transition:
+    transform var(--motion-fast) var(--motion-ease-out),
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease;
+}
+
+.overview-banner-btn:hover { transform: translateY(-1px); }
+.overview-banner-btn:active { transform: scale(0.97); }
+.overview-banner-btn:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+.overview-banner-btn svg { transition: transform var(--motion-base) var(--motion-ease-out); }
+.overview-banner-btn:hover svg { transform: rotate(120deg); }
+
+/* Search icon focus */
+.overview-input-with-icon svg {
+  transition: color var(--motion-fast) ease, transform var(--motion-fast) var(--motion-ease-out);
+}
+
+.overview-input-with-icon:focus-within svg {
+  color: var(--edvana-brand);
+  transform: scale(1.1);
+}
+
+/* Table and list row entrances */
+.overview-table tbody tr,
+.overview-import-row,
+.overview-activity li {
+  animation: motion-fade-in var(--motion-base) ease-out backwards;
+  transition: background-color var(--motion-fast) ease;
+}
+
+.overview-table tbody tr:nth-child(1),
+.overview-import-row:nth-child(1),
+.overview-activity li:nth-child(1) { animation-delay: 20ms; }
+.overview-table tbody tr:nth-child(2),
+.overview-import-row:nth-child(2),
+.overview-activity li:nth-child(2) { animation-delay: 45ms; }
+.overview-table tbody tr:nth-child(3),
+.overview-import-row:nth-child(3),
+.overview-activity li:nth-child(3) { animation-delay: 70ms; }
+.overview-table tbody tr:nth-child(4),
+.overview-import-row:nth-child(4),
+.overview-activity li:nth-child(4) { animation-delay: 95ms; }
+.overview-table tbody tr:nth-child(5),
+.overview-import-row:nth-child(5),
+.overview-activity li:nth-child(5) { animation-delay: 120ms; }
+.overview-table tbody tr:nth-child(n+6),
+.overview-import-row:nth-child(n+6),
+.overview-activity li:nth-child(n+6) { animation-delay: 145ms; }
+
+/* Badges and count pill pop-in */
+.overview-badge,
+.overview-count-pill {
+  animation: motion-badge-pop var(--motion-fast) var(--motion-ease-out) backwards;
+  transition: transform var(--motion-fast) var(--motion-ease-out);
+}
+
+.overview-badge:hover,
+.overview-count-pill:hover {
+  transform: translateY(-1px) scale(1.02);
+}
+
+/* Latest activity dot pulse */
+.overview-activity li:first-child .overview-activity-dot {
+  animation: motion-pulse 2.4s ease-in-out infinite;
+}
+

@@ -14,21 +14,25 @@ import studentApi from '../../api/studentApi';
 import PageHeader from '../../components/common/PageHeader';
 import DataTable from '../../components/common/DataTable';
 import { ErrorState } from '../../components/common/StateDisplays';
+import { useAuth } from '../../context/AuthContext';
 
 /**
- * HOD — ID Card Export.
+ * ID Card Export — shared HOD and College Admin screen.
  *
  * One-stop screen for building ID card data packs:
- *  - Stats + per-student board for FIRST-YEAR students of the HOD's
- *    department: who locked their profile, who still hasn't, and who is
- *    locked but missing their photo / signature ("Needs attention").
- *  - "Download ZIP" packs a ready ID Card ZIP (Excel info sheet +
- *    FILES/<PRN>/<PRN>_photo / _sign) containing ONLY locked students
- *    with both images on file, matching the institutional sample layout.
+ *  - Stats + per-student board for first-year students of the HOD's
+ *    department, or first-year + DSE students across all departments for
+ *    College Admin / Admin Head / Sysadmin.
+ *  - "Download ZIP" packs an ID Card ZIP (Excel info sheet +
+ *    FILES/<PRN>/<PRN>_photo / _sign). The Excel sheet can include every
+ *    selected student with status columns; image folders are only created for
+ *    locked profiles with both images on file.
  *
- * Authorization is server-enforced (HOD → own department only); the page
- * just renders what the API allows.
+ * Authorization is server-enforced (HOD → own department only; college-wide
+ * roles → all departments). The page only renders what the API allows.
  */
+
+const PAGE_SIZE = 100;
 
 const STATUS_META = {
   READY: {
@@ -137,6 +141,29 @@ function statusBadge(statusCode) {
   );
 }
 
+function cohortBadge(row) {
+  const isDse = row.cohort === 'DSE';
+  return (
+    <span
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        padding: '0.22rem 0.55rem',
+        borderRadius: '9999px',
+        fontSize: '0.68rem',
+        fontWeight: 700,
+        letterSpacing: '0.02em',
+        color: isDse ? '#7c3aed' : '#1d4ed8',
+        backgroundColor: isDse ? '#f5f3ff' : '#eff6ff',
+        border: `1px solid ${isDse ? '#ddd6fe' : '#dbeafe'}`,
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {isDse ? 'DSE' : 'FY'}
+    </span>
+  );
+}
+
 function imageTag(state, label) {
   const ok = state === 'OK';
   const unknown = state === 'UNKNOWN';
@@ -164,6 +191,20 @@ function imageTag(state, label) {
 }
 
 export default function HODIdCardExportPage() {
+  const { activeRole, user } = useAuth();
+  const roleCodes = new Set([
+    ...((user?.roles || [])
+      .filter((role) => role.status === 'ACTIVE')
+      .map((role) => role.codename)),
+    activeRole?.codename,
+  ].filter(Boolean));
+  const collegeWide = Boolean(
+    user?.is_superuser ||
+      roleCodes.has('COLLEGE_ADMIN') ||
+      roleCodes.has('ADMIN_HEAD') ||
+      roleCodes.has('SYSADMIN')
+  );
+
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -171,14 +212,22 @@ export default function HODIdCardExportPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
+  const [cohort, setCohort] = useState('ALL');
+  const [departmentId, setDepartmentId] = useState('');
+  const [page, setPage] = useState(1);
   const [downloading, setDownloading] = useState(false);
 
   const loadSummary = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
-      const params = {};
+      const params = { page, page_size: PAGE_SIZE };
       if (statusFilter) params.export_status = statusFilter;
+      if (appliedSearch) params.search = appliedSearch;
+      if (collegeWide) {
+        params.cohort = cohort;
+        if (departmentId) params.department_id = departmentId;
+      }
       const res = await studentApi.getIDCardSummary(params);
       setSummary(res.data);
     } catch (err) {
@@ -191,7 +240,7 @@ export default function HODIdCardExportPage() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter]);
+  }, [statusFilter, appliedSearch, page, collegeWide, cohort, departmentId]);
 
   useEffect(() => {
     loadSummary();
@@ -205,7 +254,14 @@ export default function HODIdCardExportPage() {
   const handleDownload = async () => {
     try {
       setDownloading(true);
-      const res = await studentApi.downloadIDCardExport();
+      const params = {};
+      if (statusFilter) params.export_status = statusFilter;
+      if (appliedSearch) params.search = appliedSearch;
+      if (collegeWide) {
+        params.cohort = cohort;
+        if (departmentId) params.department_id = departmentId;
+      }
+      const res = await studentApi.downloadIDCardExport(params);
 
       // A JSON blob means the server rejected the export (403/400) — surface it.
       if (res.data instanceof Blob && res.data.type.includes('json')) {
@@ -221,9 +277,18 @@ export default function HODIdCardExportPage() {
       }
 
       const blob = res.data instanceof Blob ? res.data : new Blob([res.data]);
-      const fallbackName = summary?.departments?.[0]?.code || 'ALL';
+      const selectedDepartment = (summary?.department_options || []).find(
+        (dept) => dept.id === departmentId
+      );
+      const fallbackName =
+        selectedDepartment?.code || summary?.departments?.[0]?.code || 'ALL';
+      const cohortToken = collegeWide
+        ? cohort === 'ALL'
+          ? 'FY_DSE'
+          : cohort
+        : 'FY';
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '').replace(/(\d{8})(\d{4})/, '$1_$2');
-      let filename = `ID_Card_Data_${fallbackName}_FY_${stamp}.zip`;
+      let filename = `ID_Card_Data_${fallbackName}_${cohortToken}_${stamp}.zip`;
       const disposition = res.headers?.['content-disposition'] || '';
       const match = disposition.match(/filename="?([^"\r\n;]+)"?/i);
       if (match) filename = match[1];
@@ -239,12 +304,25 @@ export default function HODIdCardExportPage() {
 
       const included = Number(res.headers?.['x-id-card-included'] ?? NaN);
       const skipped = Number(res.headers?.['x-id-card-skipped'] ?? NaN);
+      const rows = Number(res.headers?.['x-id-card-rows'] ?? NaN);
       const parts = [];
-      if (!Number.isNaN(included)) parts.push(`${included} student${included === 1 ? '' : 's'} packed`);
-      if (!Number.isNaN(skipped) && skipped > 0) {
-        parts.push(
-          `${skipped} not ready (profile pending or photo/signature missing) — see the Needs Attention / Not Locked rows below`
-        );
+      if (collegeWide) {
+        if (!Number.isNaN(rows)) {
+          parts.push(`${rows} student${rows === 1 ? '' : 's'} in the Excel sheet`);
+        }
+        if (!Number.isNaN(included)) {
+          parts.push(`${included} image pack${included === 1 ? '' : 's'} included`);
+        }
+        if (!Number.isNaN(skipped) && skipped > 0) {
+          parts.push(`${skipped} without a complete image pack`);
+        }
+      } else {
+        if (!Number.isNaN(included)) parts.push(`${included} student${included === 1 ? '' : 's'} packed`);
+        if (!Number.isNaN(skipped) && skipped > 0) {
+          parts.push(
+            `${skipped} not ready (profile pending or photo/signature missing) — see the Needs Attention / Not Locked rows below`
+          );
+        }
       }
       fadeNotice(
         `${filename} downloaded successfully${parts.length ? ' — ' + parts.join('; ') : ''}.`
@@ -260,24 +338,30 @@ export default function HODIdCardExportPage() {
     }
   };
 
-  const stats = summary?.stats || { total: 0, locked: 0, not_locked: 0, ready: 0, locked_incomplete: 0 };
+  const stats = summary?.stats || {
+    total: 0, locked: 0, not_locked: 0, ready: 0, locked_incomplete: 0, fy: 0, dse: 0,
+  };
   const departments = summary?.departments || [];
-  const deptLabel = departments.length
-    ? departments.length === 1
-      ? departments[0].name
-      : departments.length + ' departments'
-    : 'your department';
+  const departmentOptions = summary?.department_options || [];
+  const selectedDepartment = departmentOptions.find((dept) => dept.id === departmentId);
+  const deptLabel = selectedDepartment
+    ? `${selectedDepartment.code} — ${selectedDepartment.name}`
+    : collegeWide
+      ? departments.length > 1
+        ? `${departments.length} departments`
+        : departments[0]?.name || 'all departments'
+      : departments.length === 1
+        ? departments[0].name
+        : 'your department';
 
   const students = summary?.students || [];
-  const visibleStudents = students.filter((row) => {
-    if (!appliedSearch) return true;
-    const q = appliedSearch.toLowerCase();
-    return (
-      (row.prn || '').toLowerCase().includes(q) ||
-      (row.display_name || '').toLowerCase().includes(q) ||
-      (row.roll_number || '').toLowerCase().includes(q)
-    );
-  });
+  const hasFilters = Boolean(
+    search ||
+      appliedSearch ||
+      statusFilter ||
+      (collegeWide && (departmentId || cohort !== 'ALL'))
+  );
+  const nothingSelected = collegeWide ? stats.total === 0 : stats.ready === 0;
 
   const columns = [
     {
@@ -313,6 +397,30 @@ export default function HODIdCardExportPage() {
         </div>
       ),
     },
+    ...(collegeWide
+      ? [
+          {
+            header: 'Department',
+            width: '170px',
+            render: (row) => (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#0f172a' }}>
+                  {row.department_code || '—'}
+                </span>
+                <span style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
+                  {row.department_name || '—'}
+                </span>
+              </div>
+            ),
+          },
+          {
+            header: 'Cohort',
+            width: '80px',
+            align: 'center',
+            render: (row) => cohortBadge(row),
+          },
+        ]
+      : []),
     {
       header: 'Images',
       render: (row) => (
@@ -348,9 +456,15 @@ export default function HODIdCardExportPage() {
       <PageHeader
         breadcrumbs={[
           { label: 'Home', to: '/dashboard' },
+          ...(collegeWide ? [{ label: 'College Administration' }] : [{ label: 'Department' }]),
           { label: 'ID Card Export' },
         ]}
-        title="ID Card Export"
+        title={collegeWide ? 'College ID Card Export' : 'ID Card Export'}
+        subtitle={
+          collegeWide
+            ? 'First-year and Direct Second Year (DSE) student ID card data packs across departments.'
+            : 'First-year student ID card data packs for your department.'
+        }
       />
 
       <div className="edvana-banner-overlap">
@@ -368,15 +482,30 @@ export default function HODIdCardExportPage() {
           >
             <div>
               <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#2563eb', marginBottom: '0.25rem' }}>
-                Academics / ID Card Export
+                {collegeWide ? 'Administration / ID Card Export' : 'Academics / ID Card Export'}
               </div>
               <h2 style={{ fontSize: '1.5rem', fontWeight: 700, color: '#0f172a', margin: 0, lineHeight: 1.25 }}>
-                First-Year ID Card Data Pack
+                {collegeWide
+                  ? cohort === 'FY'
+                    ? 'First-Year ID Card Data Pack'
+                    : cohort === 'DSE'
+                      ? 'Direct Second Year (DSE) ID Card Data Pack'
+                      : 'First-Year & DSE ID Card Data Pack'
+                  : 'First-Year ID Card Data Pack'}
               </h2>
               <p style={{ fontSize: '0.8125rem', color: '#64748b', margin: '0.35rem 0 0 0', maxWidth: '720px' }}>
-                Downloads a ZIP with one folder per first-year student of {deptLabel}, named by PRN, containing
-                the student's photo and signature plus an Excel information sheet. Only students whose profiles
-                are locked <em>and</em> whose photo + signature files are present get packaged.
+                {collegeWide ? (
+                  <>
+                    Downloads a ZIP for {cohort === 'FY' ? 'first-year' : cohort === 'DSE' ? 'direct second year (DSE)' : 'first-year and DSE'} students of {deptLabel}.
+                    The archive contains an Excel information sheet (including profile and document status for all matching students) plus individual verified photo and signature files for students whose profiles are locked.
+                  </>
+                ) : (
+                  <>
+                    Downloads a ZIP with one folder per first-year student of {deptLabel}, named by PRN, containing
+                    the student's photo and signature plus an Excel information sheet. Only students whose profiles
+                    are locked <em>and</em> whose photo + signature files are present get packaged.
+                  </>
+                )}
               </p>
             </div>
             <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
@@ -404,10 +533,12 @@ export default function HODIdCardExportPage() {
               <button
                 type="button"
                 onClick={handleDownload}
-                disabled={downloading || loading || stats.ready === 0}
+                disabled={downloading || loading || nothingSelected}
                 title={
-                  stats.ready === 0
-                    ? 'No first-year student is fully ready yet — nothing to export'
+                  nothingSelected
+                    ? collegeWide
+                      ? 'No students found matching current filters to export'
+                      : 'No first-year student is fully ready yet — nothing to export'
                     : 'Download the ID card data pack ZIP'
                 }
                 style={{
@@ -418,10 +549,10 @@ export default function HODIdCardExportPage() {
                   fontSize: '0.8125rem',
                   fontWeight: 700,
                   borderRadius: '8px',
-                  border: '1px solid #1d4ed8',
-                  background: stats.ready === 0 ? '#e2e8f0' : '#1d4ed8',
-                  color: stats.ready === 0 ? '#94a3b8' : '#ffffff',
-                  cursor: downloading ? 'progress' : stats.ready === 0 ? 'not-allowed' : 'pointer',
+                  border: `1px solid ${nothingSelected ? '#cbd5e1' : '#1d4ed8'}`,
+                  background: nothingSelected ? '#e2e8f0' : '#1d4ed8',
+                  color: nothingSelected ? '#94a3b8' : '#ffffff',
+                  cursor: downloading ? 'progress' : nothingSelected ? 'not-allowed' : 'pointer',
                   opacity: downloading ? 0.8 : 1,
                 }}
               >
@@ -470,7 +601,21 @@ export default function HODIdCardExportPage() {
 
           {/* Stats */}
           <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
-            <StatTile icon={Users} label="TOTAL FIRST-YEAR" value={stats.total} tone="blue" hint={deptLabel} />
+            <StatTile
+              icon={Users}
+              label={
+                collegeWide
+                  ? cohort === 'FY'
+                    ? 'TOTAL FIRST-YEAR'
+                    : cohort === 'DSE'
+                      ? 'TOTAL DSE'
+                      : 'TOTAL ELIGIBLE'
+                  : 'TOTAL FIRST-YEAR'
+              }
+              value={stats.total}
+              tone="blue"
+              hint={deptLabel}
+            />
             <StatTile
               icon={Lock}
               label="PROFILE LOCKED"
@@ -506,6 +651,7 @@ export default function HODIdCardExportPage() {
             onSubmit={(e) => {
               e.preventDefault();
               setAppliedSearch(search.trim());
+              setPage(1);
             }}
             style={{
               display: 'flex',
@@ -517,7 +663,7 @@ export default function HODIdCardExportPage() {
               borderBottom: '1px solid #f1f5f9',
             }}
           >
-            <div style={{ position: 'relative', flex: '1 1 260px', minWidth: '200px' }}>
+            <div style={{ position: 'relative', flex: '1 1 240px', minWidth: '180px' }}>
               <Search
                 size={16}
                 style={{
@@ -544,12 +690,69 @@ export default function HODIdCardExportPage() {
                 }}
               />
             </div>
+
+            {collegeWide && (
+              <select
+                className="edvana-input"
+                value={departmentId}
+                onChange={(e) => {
+                  setDepartmentId(e.target.value);
+                  setPage(1);
+                }}
+                style={{
+                  flex: '0 1 200px',
+                  height: '38px',
+                  borderRadius: '8px',
+                  fontSize: '0.8125rem',
+                  borderColor: '#cbd5e1',
+                  padding: '0 0.75rem',
+                  color: '#334155',
+                  fontWeight: departmentId ? 600 : 400,
+                }}
+              >
+                <option value="">All Departments</option>
+                {departmentOptions.map((dept) => (
+                  <option key={dept.id} value={dept.id}>
+                    {dept.code} — {dept.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {collegeWide && (
+              <select
+                className="edvana-input"
+                value={cohort}
+                onChange={(e) => {
+                  setCohort(e.target.value);
+                  setPage(1);
+                }}
+                style={{
+                  flex: '0 1 180px',
+                  height: '38px',
+                  borderRadius: '8px',
+                  fontSize: '0.8125rem',
+                  borderColor: '#cbd5e1',
+                  padding: '0 0.75rem',
+                  color: '#334155',
+                  fontWeight: cohort !== 'ALL' ? 600 : 400,
+                }}
+              >
+                <option value="ALL">All Cohorts (FY + DSE)</option>
+                <option value="FY">First Year (FY)</option>
+                <option value="DSE">Direct Second Year (DSE)</option>
+              </select>
+            )}
+
             <select
               className="edvana-input"
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(1);
+              }}
               style={{
-                flex: '0 1 190px',
+                flex: '0 1 180px',
                 height: '38px',
                 borderRadius: '8px',
                 fontSize: '0.8125rem',
@@ -564,14 +767,18 @@ export default function HODIdCardExportPage() {
               <option value="LOCKED_INCOMPLETE">Needs Attention</option>
               <option value="PENDING">Not Locked Yet</option>
             </select>
+
             <button
               type="button"
               onClick={() => {
                 setSearch('');
                 setAppliedSearch('');
                 setStatusFilter('');
+                setCohort('ALL');
+                setDepartmentId('');
+                setPage(1);
               }}
-              disabled={!search && !appliedSearch && !statusFilter}
+              disabled={!hasFilters}
               style={{
                 padding: '0.45rem 0.9rem',
                 fontSize: '0.75rem',
@@ -581,7 +788,7 @@ export default function HODIdCardExportPage() {
                 background: '#ffffff',
                 color: '#475569',
                 cursor: 'pointer',
-                opacity: !search && !appliedSearch && !statusFilter ? 0.5 : 1,
+                opacity: !hasFilters ? 0.5 : 1,
               }}
             >
               Clear Filters
@@ -612,13 +819,15 @@ export default function HODIdCardExportPage() {
               )}
               <DataTable
                 columns={columns}
-                data={visibleStudents}
+                data={students}
                 loading={loading && !summary}
                 keyField="id"
                 emptyMessage={
-                  statusFilter || appliedSearch
+                  hasFilters
                     ? 'No students match the current filters'
-                    : 'No first-year students found for your department yet'
+                    : collegeWide
+                      ? 'No eligible students found across departments'
+                      : 'No first-year students found for your department yet'
                 }
               />
             </>
@@ -641,9 +850,8 @@ export default function HODIdCardExportPage() {
           >
             <IdCard size={16} style={{ flexShrink: 0, marginTop: 2 }} />
             <span>
-              <strong>Who gets packaged:</strong> first-year students whose profile is locked and whose photo and
-              signature files are present. Locked students missing an image need an unlock → upload → re-lock cycle
-              (Student Account Admin page), while not-locked students simply complete and lock their profiles.
+              <strong>Who gets packaged:</strong> {collegeWide ? 'first-year and DSE students across departments' : 'first-year students of your department'} whose profile is locked and whose photo and
+              signature files are present. {collegeWide ? 'The Excel file contains records for all matching students along with export readiness status, while the FILES/ archive packages photo and signature files only for verified profiles.' : 'Locked students missing an image need an unlock → upload → re-lock cycle (Student Account Admin page), while not-locked students simply complete and lock their profiles.'}
               Aadhaar numbers and bank details are never exported.
             </span>
           </div>

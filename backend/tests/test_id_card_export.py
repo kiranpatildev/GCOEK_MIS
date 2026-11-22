@@ -27,12 +27,18 @@ from rest_framework.test import APIClient
 from apps.academic_structure.models import (
     AcademicYear, Department, Division, Program, Semester,
 )
-from apps.authentication.models import Role, RoleAssignment
+from apps.authentication.models import Permission, Role, RoleAssignment, RolePermission
 from apps.students.models import (
     Student, StudentEnrollment, StudentPersonalDetail,
 )
 
 User = get_user_model()
+
+
+def _response_bytes(res):
+    if hasattr(res, 'streaming_content'):
+        return b''.join(res.streaming_content)
+    return res.content
 
 
 def _png_bytes(color='blue'):
@@ -114,6 +120,12 @@ def id_setup(db):
     _student('cse_ready', dept_CSE, prog_CSE, sem1, div_CSE)
     _student('it_sy', dept_IT, prog_IT, sem3, div_IT)
 
+    perm, _ = Permission.objects.get_or_create(
+        codename='student.id_card_export', defaults={'name': 'Export ID card data packs', 'module': 'student'})
+    for role_code in ('HOD', 'ADMIN_HEAD', 'COLLEGE_ADMIN', 'SYSADMIN'):
+        role_obj, _ = Role.objects.get_or_create(codename=role_code, defaults={'name': role_code})
+        RolePermission.objects.get_or_create(role=role_obj, permission=perm)
+
     def _staff(username, role, **scope):
         u = User.objects.create_user(username=username, password='Password12345!', user_type=User.UserType.FACULTY)
         r, _ = Role.objects.get_or_create(codename=role, defaults={'name': role})
@@ -182,7 +194,7 @@ def test_summary_and_zip_include_only_locked_with_images(id_setup):
     assert export.status_code == status.HTTP_200_OK
     assert export['Content-Type'] == 'application/zip'
     assert export['Content-Disposition'].startswith('attachment; filename="ID_Card_Data_')
-    zf = zipfile.ZipFile(io.BytesIO(export.content))
+    zf = zipfile.ZipFile(io.BytesIO(_response_bytes(export)))
     names = zf.namelist()
     xlsx = [n for n in names if n.endswith('.xlsx')]
     assert len(xlsx) == 1  # exactly one Excel at the archive root
@@ -228,7 +240,7 @@ def test_zip_skips_locked_without_images(id_setup):
     client = APIClient()
     client.force_authenticate(user=s['hod'])
     export = client.get('/api/v1/students/id-card-export/')
-    zf = zipfile.ZipFile(io.BytesIO(export.content))
+    zf = zipfile.ZipFile(io.BytesIO(_response_bytes(export)))
     files = [n for n in zf.namelist() if n.startswith('FILES/')]
     assert files == []  # nothing half-complete gets packaged
     # All 4 IT FY students are skipped: ready (no images), locked_no_img
@@ -356,3 +368,91 @@ def test_directory_list_untouched_regression(id_setup):
     payload = res.data
     results = payload['results'] if isinstance(payload, dict) else payload
     assert len(results) >= 4  # IT FY students still listed normally
+
+
+@pytest.mark.django_db
+def test_college_admin_exports_fy_and_dse_across_departments(id_setup):
+    """College Admin can view and export FY and DSE students across all departments."""
+    s = id_setup
+    dept_IT = s['dept']
+    dept_CSE = s['other_dept']
+
+    # Seed images for ready student and lock profile
+    _seed_images(s['ready'])
+    _lock(s['ready'])
+
+    # Create a DSE student in CSE
+    prog_CSE = dept_CSE.programs.first()
+    year = AcademicYear.objects.get(is_current=True)
+    sem3 = Semester.objects.get(number=3, year_level=2)
+    div_CSE_sem3 = Division.objects.create(
+        department=dept_CSE, academic_year=year, semester=sem3, name='A')
+
+    u_dse = User.objects.create_user(
+        username='cse_dse_stu', password='Password12345!', user_type=User.UserType.STUDENT)
+    student_role, _ = Role.objects.get_or_create(codename='STUDENT', defaults={'name': 'Student'})
+    RoleAssignment.objects.create(user=u_dse, role=student_role, status=RoleAssignment.Status.ACTIVE)
+    s_dse = Student.objects.create(
+        user=u_dse, enrollment_no='266999', application_id='DSE26001',
+        first_name='Dse', last_name='Lateral', display_name='Dse Lateral',
+        is_direct_second_year=True, admission_type='DSE')
+    StudentPersonalDetail.objects.create(
+        student=s_dse, gender='FEMALE', date_of_birth=datetime.date(2008, 3, 20),
+        student_email='dse@ex.com', blood_group='B+')
+    StudentEnrollment.objects.create(
+        student=s_dse, academic_year=year, department=dept_CSE, program=prog_CSE,
+        semester=sem3, division=div_CSE_sem3, roll_number='99',
+        status=StudentEnrollment.Status.ACTIVE, is_current=True)
+    _seed_images(s_dse)
+    _lock(s_dse)
+
+    # Set up College Admin user with permission
+    admin_user = User.objects.create_user(
+        username='college_admin_user', password='Password12345!', user_type=User.UserType.FACULTY)
+    ca_role, _ = Role.objects.get_or_create(
+        codename='COLLEGE_ADMIN', defaults={'name': 'College Administrator'})
+    perm, _ = Permission.objects.get_or_create(
+        codename='student.id_card_export', defaults={'name': 'Export ID card data packs', 'module': 'student'})
+    RolePermission.objects.get_or_create(role=ca_role, permission=perm)
+    RoleAssignment.objects.create(
+        user=admin_user, role=ca_role, status=RoleAssignment.Status.ACTIVE)
+
+    client = APIClient()
+    client.force_authenticate(user=admin_user)
+
+    # 1. Summary with ALL cohorts (FY + DSE) across all departments
+    res_all = client.get('/api/v1/students/id-card-summary/?cohort=ALL')
+    assert res_all.status_code == status.HTTP_200_OK, res_all.data
+    # 4 IT FY + 1 CSE FY + 1 CSE DSE = 6 total (the non-DSE SY student is excluded)
+    assert res_all.data['stats']['total'] == 6
+    assert res_all.data['stats']['ready'] == 2  # ready IT FY + s_dse CSE DSE
+    assert len(res_all.data['department_options']) == 2
+
+    # 2. Summary filtering by cohort=DSE
+    res_dse = client.get('/api/v1/students/id-card-summary/?cohort=DSE')
+    assert res_dse.status_code == status.HTTP_200_OK, res_dse.data
+    assert res_dse.data['stats']['total'] == 1
+    assert res_dse.data['students'][0]['prn'] == '266999'
+    assert res_dse.data['students'][0]['cohort'] == 'DSE'
+
+    # 3. Summary filtering by department_id and cohort=FY
+    res_it_fy = client.get(f'/api/v1/students/id-card-summary/?department_id={dept_IT.id}&cohort=FY')
+    assert res_it_fy.status_code == status.HTTP_200_OK, res_it_fy.data
+    assert res_it_fy.data['stats']['total'] == 4
+    for row in res_it_fy.data['students']:
+        assert row['department_code'] == 'IT'
+
+    # 4. Download ID card ZIP export pack with parameters
+    res_zip = client.get('/api/v1/students/id-card-export/?cohort=ALL')
+    assert res_zip.status_code == status.HTTP_200_OK
+    assert res_zip['Content-Type'] == 'application/zip'
+    zf = zipfile.ZipFile(io.BytesIO(_response_bytes(res_zip)))
+    # Excel data sheet exists
+    excel_files = [n for n in zf.namelist() if n.endswith('.xlsx')]
+    assert len(excel_files) == 1
+    # Files folder contains the 2 ready students (IT FY ready + CSE DSE)
+    ready_prns = {'266001', '266999'}
+    files_entries = [n for n in zf.namelist() if n.startswith('FILES/')]
+    for prn in ready_prns:
+        assert any(f'FILES/{prn}/' in n for n in files_entries)
+

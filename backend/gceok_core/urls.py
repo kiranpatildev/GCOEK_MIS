@@ -6,7 +6,11 @@ All API endpoints are versioned under /api/v1/.
 from django.contrib import admin
 from django.urls import include, path
 
+from apps.reporting.views import CollegeOverview
+
 urlpatterns = [
+    path('api/v1/college/overview/', CollegeOverview.as_view(), name='college-overview'),
+    path('api/v1/college/unpaid/', CollegeOverview.as_view(unpaid_list=True), name='college-unpaid'),
     path('django-admin/', admin.site.urls),
     path('api/v1/auth/', include('apps.authentication.urls')),
     path('api/v1/academic/', include('apps.academic_structure.urls')),

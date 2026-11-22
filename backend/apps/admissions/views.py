@@ -47,7 +47,7 @@ class AdmissionImportViewSet(viewsets.ReadOnlyModelViewSet):
         user = self.request.user
         scopes = get_user_scopes(user)
         # Only Admin Head and Sysadmin have access to admission batch management
-        if scopes['is_system_wide'] or 'ADMIN_HEAD' in scopes['roles']:
+        if scopes['is_system_wide'] or scopes['is_college_wide']:
             return ImportBatch.objects.select_related('academic_year', 'uploaded_by').all()
         return ImportBatch.objects.none()
 
@@ -77,7 +77,7 @@ class AdmissionImportViewSet(viewsets.ReadOnlyModelViewSet):
         scopes = get_user_scopes(user)
         is_privileged = (
             scopes.get('is_system_wide')
-            or 'ADMIN_HEAD' in scopes.get('roles', [])
+            or scopes['is_college_wide']
             or user.is_superuser
         )
         is_hod = user_has_role(user, 'HOD')

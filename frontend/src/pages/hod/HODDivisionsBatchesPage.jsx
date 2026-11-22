@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { fetchAllListPages } from '../../utils/listPages';
 import academicApi from '../../api/academicApi';
 import admissionsApi from '../../api/admissionsApi';
 import studentApi from '../../api/studentApi';
@@ -165,7 +166,8 @@ function TeacherCell({
 
 export default function HODDivisionsBatchesPage() {
   const { user, hasRole } = useAuth();
-  const isSysadmin = hasRole('SYSADMIN') || hasRole('ADMIN_HEAD');
+  const isCollegeAdmin = hasRole('COLLEGE_ADMIN');
+  const isSysadmin = hasRole('SYSADMIN') || hasRole('ADMIN_HEAD') || isCollegeAdmin;
   const isHOD = hasRole('HOD') && !isSysadmin;
   const canManage = isSysadmin || isHOD;
 
@@ -219,35 +221,29 @@ export default function HODDivisionsBatchesPage() {
     try {
       if (showLoading) setLoading(true);
       setError(null);
-      // Students must be fetched across ALL pages: the directory API caps a
-      // single page at 500 records (max_page_size), so with >500 students the
-      // per-class roster silently truncated (list showed fewer than the
-      // class's enrolled_count). Loop until the 'next' link disappears.
-      const fetchAllStudents = async () => {
-        let items = [];
-        for (let page = 1; ; page += 1) {
-          const res = await studentApi.getStudents({ page_size: 500, page });
-          const batch = res.data?.results || res.data || [];
-          items = items.concat(batch);
-          if (!res.data?.next || batch.length === 0) break;
-        }
-        return items;
+      const completeList = async (fetcher, params) => {
+        const list = await fetchAllListPages(fetcher, params);
+        if (list.incomplete) throw new Error('Could not load the complete class management roster.');
+        return { data: list.results };
       };
       const [deptRes, yearRes, semRes, divRes, stuRes, facRes, schemeRes, intakeRes] = await Promise.allSettled([
         academicApi.getDepartments(),
         academicApi.getAcademicYears(),
         academicApi.getSemesters(),
-        academicApi.getDivisions(),
-        fetchAllStudents(),
-        facultyApi.getFacultyList({ page_size: 500 }),
+        completeList(academicApi.getDivisions),
+        completeList(studentApi.getStudents, { page_size: 500 }),
+        completeList(facultyApi.getFacultyList, { page_size: 500 }),
         curriculumApi.getSchemes({ page_size: 100 }),
         admissionsApi.getPendingIntakes(),
       ]);
+      if ([deptRes, yearRes, semRes, divRes, stuRes, facRes].some(res => res.status !== 'fulfilled')) {
+        throw new Error('Could not load the complete class management roster.');
+      }
       const deptList = deptRes.status === 'fulfilled' ? deptRes.value.data?.results || deptRes.value.data || [] : [];
       const yearList = yearRes.status === 'fulfilled' ? yearRes.value.data?.results || yearRes.value.data || [] : [];
       const semList = semRes.status === 'fulfilled' ? semRes.value.data?.results || semRes.value.data || [] : [];
       const divList = divRes.status === 'fulfilled' ? divRes.value.data?.results || divRes.value.data || [] : [];
-      const stuList = stuRes.status === 'fulfilled' ? stuRes.value || [] : [];
+      const stuList = stuRes.status === 'fulfilled' ? stuRes.value.data || [] : [];
       const facList = facRes.status === 'fulfilled' ? facRes.value.data?.results || facRes.value.data || [] : [];
       const schemeList = schemeRes.status === 'fulfilled' ? schemeRes.value.data?.results || schemeRes.value.data || [] : [];
       const intakeList = intakeRes.status === 'fulfilled' ? (intakeRes.value.data?.results || intakeRes.value.data || []) : null;
@@ -420,7 +416,7 @@ export default function HODDivisionsBatchesPage() {
 
   const nextDivisionName = (yearId, semId) => {
     const used = new Set(
-      divisions
+      deptDivisions
         .filter((d) =>
           (!yearId || String(d.academic_year) === String(yearId) || String(d.academic_year_id) === String(yearId)) &&
           (!semId || String(d.semester) === String(semId) || String(d.semester_id) === String(semId))
@@ -901,7 +897,7 @@ export default function HODDivisionsBatchesPage() {
                 Each file batch is single-use: once its students are placed the card disappears and cannot be reused.
               </p>
             </div>
-            {canManage && pendingGroups.length > 0 && (
+            {canManage && (pendingGroups.length > 0 || isCollegeAdmin) && (
               <button type="button" className="edvana-btn edvana-btn-primary" onClick={openCreateModal}>
                 <Plus size={14} /> Create Division
               </button>

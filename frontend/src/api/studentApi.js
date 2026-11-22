@@ -125,8 +125,8 @@ export const studentApi = {
    * Download the ID-card data pack ZIP (blob; only locked students with
    * both photo+signature files are packaged).
    */
-  downloadIDCardExport: () =>
-    client.get('/students/id-card-export/', { responseType: 'blob' }),
+  downloadIDCardExport: (params = {}) =>
+    client.get('/students/id-card-export/', { params, responseType: 'blob' }),
 };
 
 export default studentApi;

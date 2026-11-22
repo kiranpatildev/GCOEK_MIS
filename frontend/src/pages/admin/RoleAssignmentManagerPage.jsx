@@ -114,8 +114,8 @@ export default function RoleAssignmentManagerPage() {
       await adminApi.assignRole({
         user: formData.user,
         role: formData.role,
-        department_id: formData.department_id || null,
-        division_id: formData.division_id || null,
+        department_id: ['HOD', 'CLASS_TEACHER'].includes(selectedRoleObj?.codename) ? formData.department_id || null : null,
+        division_id: selectedRoleObj?.codename === 'CLASS_TEACHER' ? formData.division_id || null : null,
       });
       setSuccessMsg('Role assigned successfully.');
       setShowModal(false);

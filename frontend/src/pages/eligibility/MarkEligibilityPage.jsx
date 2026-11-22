@@ -33,6 +33,7 @@ import {
 export default function MarkEligibilityPage() {
   const { user, activeRole, hasRole } = useAuth();
   const isViewingAsTeacher = activeRole?.codename === 'CLASS_TEACHER';
+  const isCollegeAdmin = activeRole?.codename === 'COLLEGE_ADMIN';
   const isViewingAsHOD = activeRole?.codename === 'HOD';
 
   const canMarkTeacher =
@@ -329,8 +330,9 @@ export default function MarkEligibilityPage() {
   return (
     <div style={{ maxWidth: '1400px', margin: '0 auto', padding: '0 1rem 1.5rem 1rem' }}>
       <PageHeader
-        title="Mark Student Eligibility"
-        subtitle="Profile-lock only (results paused). Teacher marks first, then HOD — both Eligible unlocks Candidate Ledger + admission form."
+        title={isCollegeAdmin ? 'Class Promotion' : 'Mark Student Eligibility'}
+        subtitle={isCollegeAdmin ? 'Review eligibility and fee clearance before promoting a class.'
+          : 'Profile-lock only (results paused). Teacher marks first, then HOD — both Eligible unlocks Candidate Ledger + admission form.'}
         actions={
           <button
             type="button"
@@ -375,7 +377,7 @@ export default function MarkEligibilityPage() {
             Classes
           </h2>
           <p style={{ fontSize: '0.8125rem', color: '#64748b', margin: '0 0 1.25rem 0' }}>
-            {isViewingAsTeacher
+            {isCollegeAdmin ? 'All department classes. Open a class to review its progress or preview promotion.' : isViewingAsTeacher
               ? 'Your assigned class. Start marking once verification is started.'
               : 'All department classes. Start verification on year-change classes (Sem 2, 4, 6), then open the class to mark.'}
           </p>

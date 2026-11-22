@@ -320,6 +320,17 @@ class DivisionSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'created_at', 'updated_at', 'enrolled_count', 'year_label', 'class_code', 'year_level', 'class_teacher_faculty_id']
 
+    def validate_class_teacher(self, user):
+        from apps.authentication.permissions import user_has_role
+        from apps.faculty.models import assignable_faculty_users
+        request = self.context.get('request')
+        if user and request and user_has_role(request.user, 'COLLEGE_ADMIN') and not (
+            request.user.is_superuser or user_has_role(request.user, 'SYSADMIN')
+        ):
+            if user.pk == request.user.pk or not assignable_faculty_users().filter(pk=user.pk).exists():
+                raise serializers.ValidationError('Select an active teaching faculty member other than yourself.')
+        return user
+
     def get_year_label(self, obj):
         # Same mapping as StudentListSerializer.year_name (FY/SY/TY/Final Year).
         # Derived from semester.year_level — never stored (no duplicate truth).

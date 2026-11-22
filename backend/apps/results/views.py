@@ -528,7 +528,7 @@ class EligibilityVerificationViewSet(viewsets.ReadOnlyModelViewSet):
         if dept_param:
             div_qs = div_qs.filter(department_id=dept_param)
 
-        if scopes['is_system_wide'] or 'ADMIN_HEAD' in scopes['roles']:
+        if scopes['is_system_wide'] or scopes['is_college_wide']:
             pass
         elif 'HOD' in scopes['roles']:
             div_qs = div_qs.filter(department_id__in=scopes['department_ids'])
@@ -675,7 +675,7 @@ class EligibilityVerificationViewSet(viewsets.ReadOnlyModelViewSet):
                 can_promote = (
                     is_year_change and (
                         scopes['is_system_wide'] or
-                        'ADMIN_HEAD' in scopes['roles'] or
+                        scopes['is_college_wide'] or
                         ('HOD' in scopes['roles'] and div.department_id in scopes['department_ids'])
                     )
                 )
@@ -747,7 +747,7 @@ class EligibilityVerificationViewSet(viewsets.ReadOnlyModelViewSet):
             return Response({'detail': 'Division not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         scopes = get_user_scopes(request.user)
-        if not (scopes['is_system_wide'] or 'ADMIN_HEAD' in scopes['roles']):
+        if not (scopes['is_system_wide'] or scopes['is_college_wide']):
             if 'HOD' in scopes['roles']:
                 if div.department_id not in scopes['department_ids']:
                     return Response({'detail': 'You do not have access to this department.'}, status=status.HTTP_403_FORBIDDEN)

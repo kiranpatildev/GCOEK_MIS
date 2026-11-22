@@ -6,7 +6,8 @@ export const adminApi = {
   getRoleAssignments: (params) => client.get('/auth/role-assignments/', { params }),
   assignRole: (data) => client.post('/auth/role-assignments/', data),
   revokeRole: (id, reason) => client.post(`/auth/role-assignments/${id}/revoke/`, { reason }),
-  getDepartmentHODs: () => client.get('/auth/role-assignments/department-hods/'),
+  getDepartmentHODs: (params) => client.get('/auth/role-assignments/department-hods/', { params }),
+  setFacultyMembership: (data) => client.post('/auth/role-assignments/faculty-membership/', data),
   saveDepartmentHODs: (assignments) => client.post('/auth/role-assignments/department-hods/', { assignments }),
 };
 

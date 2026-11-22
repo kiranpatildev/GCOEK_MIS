@@ -159,8 +159,12 @@ class TestAdmissionImportPipeline:
         )
         assert res.status_code == status.HTTP_403_FORBIDDEN
 
-    def test_commit_batch_creates_student_and_enrollment(self, api_client, admission_setup):
-        api_client.force_authenticate(user=admission_setup['user_admin_head'])
+    @pytest.mark.parametrize('role_code', ['ADMIN_HEAD', 'COLLEGE_ADMIN'])
+    def test_commit_batch_creates_student_and_enrollment(self, api_client, admission_setup, role_code):
+        admin = admission_setup['user_admin_head']
+        if role_code == 'COLLEGE_ADMIN':
+            RoleAssignment.objects.filter(user=admin).update(role=Role.objects.get(codename=role_code))
+        api_client.force_authenticate(user=admin)
 
         file_data = io.BytesIO(SAMPLE_HTML_TABLE.encode('utf-8'))
         file_data.name = 'AdmittedCandidates_Test.xls'

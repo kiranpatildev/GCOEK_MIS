@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import studentApi from '../../api/studentApi';
+import { fetchAllListPages } from '../../utils/listPages';
 import academicApi from '../../api/academicApi';
 import PageHeader from '../../components/common/PageHeader';
 import DataTable from '../../components/common/DataTable';
@@ -47,6 +48,23 @@ export default function StudentDirectoryPage() {
   const [pageSize, setPageSize] = useState(50);
   const [totalCount, setTotalCount] = useState(0);
 
+  const collegeAdmin = hasRole('COLLEGE_ADMIN');
+  const [classes, setClasses] = useState([]);
+  const [academicYears, setAcademicYears] = useState([]);
+  const [academicYear, setAcademicYear] = useState('');
+  useEffect(() => {
+    if (!collegeAdmin) return;
+    let active = true;
+    Promise.all([fetchAllListPages(academicApi.getAcademicYears), fetchAllListPages(academicApi.getDivisions)])
+      .then(([years, divisions]) => {
+        if (!active) return;
+        if (years.incomplete || divisions.incomplete) throw new Error();
+        setAcademicYears(years.results);
+        setClasses(divisions.results);
+      }).catch(() => { if (active) setError('Could not load academic years and classes.'); });
+    return () => { active = false; };
+  }, [collegeAdmin]);
+
   // Filter States
   const [departments, setDepartments] = useState([]);
   const [search, setSearch] = useState('');
@@ -68,7 +86,7 @@ export default function StudentDirectoryPage() {
   // Detect whether the current user is strictly under Student isolation scope
   const isStudentOnly =
     hasRole('STUDENT') &&
-    !hasRole('ADMIN_HEAD') &&
+    !hasRole('ADMIN_HEAD') && !hasRole('COLLEGE_ADMIN') &&
     !hasRole('SYSADMIN') &&
     !hasRole('HOD') &&
     !hasRole('CLASS_TEACHER') &&
@@ -119,6 +137,7 @@ export default function StudentDirectoryPage() {
       if (selectedLogin) {
         params.has_login = selectedLogin === 'YES' ? 'true' : 'false';
       }
+      if (academicYear) params.academic_year_id = academicYear;
       if (selectedYear) {
         params.year_level = selectedYear;
       }
@@ -151,7 +170,7 @@ export default function StudentDirectoryPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, appliedSearch, selectedDept, selectedDiv, selectedGender, selectedStatus, selectedLogin, selectedYear, selectedEntryType]);
+  }, [page, pageSize, appliedSearch, selectedDept, selectedDiv, selectedGender, selectedStatus, selectedLogin, selectedYear, selectedEntryType, academicYear]);
 
   // Re-fetch whenever pagination or active filters change
   useEffect(() => {
@@ -173,6 +192,7 @@ export default function StudentDirectoryPage() {
     setSelectedStatus('');
     setSelectedLogin('');
     setSelectedYear('');
+    setAcademicYear('');
     setSelectedEntryType('');
     setPage(1);
   };
@@ -318,6 +338,12 @@ export default function StudentDirectoryPage() {
         </span>
       ),
     },
+    ...(collegeAdmin ? [{
+      header: 'PROFILE',
+      render: row => <Badge variant={row.profile_locked ? 'success' : 'neutral'}>
+        {row.profile_locked ? 'Locked' : 'Unlocked'}
+      </Badge>,
+    }] : []),
     {
       header: 'USERNAME / LOGIN',
       render: (row) => {
@@ -533,6 +559,13 @@ export default function StudentDirectoryPage() {
               />
             </div>
 
+            {collegeAdmin && (
+              <select className="edvana-input" aria-label="Enrollment academic year" value={academicYear}
+                onChange={e => { setAcademicYear(e.target.value); setPage(1); }}>
+                <option value="">All enrollment years</option>
+                {academicYears.map(year => <option key={year.id} value={year.id}>{year.code}</option>)}
+              </select>
+            )}
             {/* Year Level Dropdown */}
             <select
               className="edvana-input"
@@ -628,9 +661,8 @@ export default function StudentDirectoryPage() {
               }}
             >
               <option value="">All Divisions</option>
-              <option value="A">Division A</option>
-              <option value="B">Division B</option>
-              <option value="C">Division C</option>
+              {collegeAdmin ? classes.map(c => <option key={c.id} value={c.id}>{c.class_code} / {c.academic_year_code}</option>) :
+                ['A', 'B', 'C'].map(name => <option key={name} value={name}>Division {name}</option>)}
             </select>
 
             {/* Gender Dropdown */}

@@ -208,7 +208,7 @@ class FacultyViewSet(viewsets.ModelViewSet):
         # EMPLOYEE / ACCOUNTANT. A pure STUDENT login is blocked with 403
         # in list()/retrieve() below; queryset returns none() as backstop.
         _staff_roles = {
-            'SYSADMIN', 'ADMIN_HEAD', 'HOD', 'CLASS_TEACHER',
+            'SYSADMIN', 'ADMIN_HEAD', 'COLLEGE_ADMIN', 'HOD', 'CLASS_TEACHER',
             'FACULTY', 'EMPLOYEE', 'ACCOUNTANT',
         }
         _roles = set(scopes.get('roles', []))
@@ -216,7 +216,7 @@ class FacultyViewSet(viewsets.ModelViewSet):
             return Faculty.objects.none()
 
         # 1. Sysadmin / Admin Head / Accountant: institute-wide
-        if scopes['is_system_wide'] or 'ADMIN_HEAD' in scopes['roles'] or 'ACCOUNTANT' in scopes['roles']:
+        if scopes['is_system_wide'] or scopes['is_college_wide'] or 'ACCOUNTANT' in scopes['roles']:
             return self._apply_filters(qs)
 
         # 2. HOD: department-scoped
@@ -235,7 +235,7 @@ class FacultyViewSet(viewsets.ModelViewSet):
         if scopes.get('is_system_wide') or request.user.is_superuser:
             return False
         _staff_roles = {
-            'SYSADMIN', 'ADMIN_HEAD', 'HOD', 'CLASS_TEACHER',
+            'SYSADMIN', 'ADMIN_HEAD', 'COLLEGE_ADMIN', 'HOD', 'CLASS_TEACHER',
             'FACULTY', 'EMPLOYEE', 'ACCOUNTANT',
         }
         _roles = set(scopes.get('roles', []))
@@ -1177,7 +1177,7 @@ class TeachingAssignmentViewSet(viewsets.ModelViewSet):
             'scheme_subject').all().order_by('-is_active', 'subject_code')
         user = self.request.user
         scopes = get_user_scopes(user)
-        if not (scopes['is_system_wide'] or user.is_superuser):
+        if not (scopes['is_system_wide'] or user.is_superuser or 'COLLEGE_ADMIN' in scopes['roles']):
             if 'HOD' in scopes['roles']:
                 qs = qs.filter(department_id__in=scopes['department_ids'])
             elif 'ADMIN_HEAD' in scopes['roles']:
@@ -1213,6 +1213,12 @@ class TeachingAssignmentViewSet(viewsets.ModelViewSet):
         from apps.authentication.permissions import user_has_permission, user_has_role
         from rest_framework.exceptions import PermissionDenied
         user = self.request.user
+        if not department_id and user_has_role(user, 'COLLEGE_ADMIN') and not (
+            user.is_superuser or user_has_role(user, 'SYSADMIN')
+        ):
+            raise PermissionDenied('Select an assignment linked to a class.')
+        if user_has_permission(user, 'faculty.role_manage'):
+            return
         if user.is_superuser or user_has_role(user, 'SYSADMIN') or user_has_permission(user, 'faculty.create'):
             return
         if user_has_role(user, 'HOD'):
@@ -1227,6 +1233,16 @@ class TeachingAssignmentViewSet(viewsets.ModelViewSet):
         from rest_framework.exceptions import ValidationError
         division = serializer.validated_data.get('division')
         self._check_manage(division.department_id if division else None)
+        scopes = get_user_scopes(self.request.user)
+        if 'COLLEGE_ADMIN' in scopes['roles'] and not scopes['is_system_wide']:
+            from apps.faculty.models import assignable_faculty_users
+            faculty = serializer.validated_data['faculty']
+            if not division or not assignable_faculty_users().filter(pk=faculty.user_id).exists():
+                raise ValidationError('Select a class and an active teaching faculty member.')
+            for field in ('academic_year', 'department', 'semester'):
+                if serializer.validated_data[field].pk != getattr(division, field + '_id'):
+                    raise ValidationError('The teaching assignment must match the selected class.')
+
         with transaction.atomic():
             # Lock the division row and re-verify the slot under lock so two
             # concurrent assigns cannot both slip past serializer validation.

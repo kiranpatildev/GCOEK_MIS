@@ -6,7 +6,7 @@
  * - Routes: login (public) + protected app layout with nested routes
  */
 import { Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import ProtectedRoute from './routes/ProtectedRoute';
 import AppLayout from './layouts/AppLayout';
 import LoginPage from './pages/LoginPage';
@@ -33,10 +33,16 @@ import FeeAnalyticsPage from './pages/finance/FeeAnalyticsPage';
 import StudentFeeReceiptPage from './pages/finance/StudentFeeReceiptPage';
 import PaymentStatusPage from './pages/finance/PaymentStatusPage';
 
+import FacultyRolesPage from './pages/admin/FacultyRolesPage';
 import AdminHeadDashboardPage from './pages/admin_head/AdminHeadDashboardPage';
 import SchemesSubjectsPage from './pages/curriculum/SchemesSubjectsPage';
 import AuditLogViewerPage from './pages/admin/AuditLogViewerPage';
 import RoleAssignmentManagerPage from './pages/admin/RoleAssignmentManagerPage';
+
+function FacultyRolesRoute() {
+  const { hasRole } = useAuth();
+  return hasRole('COLLEGE_ADMIN') ? <FacultyRolesPage /> : <Navigate to="/dashboard" replace />;
+}
 
 export default function App() {
   return (
@@ -100,6 +106,8 @@ export default function App() {
           <Route path="/department/classes" element={<HODDivisionsBatchesPage />} />
           <Route path="/department/students-admin" element={<HODStudentAdminPage />} />
           <Route path="/department/id-card-export" element={<HODIdCardExportPage />} />
+          <Route path="/college/id-card-export" element={<HODIdCardExportPage />} />
+          <Route path="/admin/id-card-export" element={<HODIdCardExportPage />} />
           <Route path="/department/id-cards" element={<Navigate to="/department/id-card-export" replace />} />
           <Route path="/department/divisions" element={<Navigate to="/department/classes" replace />} />
           <Route path="/classes" element={<Navigate to="/department/classes" replace />} />
@@ -122,6 +130,8 @@ export default function App() {
           {/* Admin Head Executive Dashboard */}
           <Route path="/admin-head" element={<AdminHeadDashboardPage />} />
           <Route path="/admin-head/dashboard" element={<AdminHeadDashboardPage />} />
+
+          <Route path="/college/faculty-roles" element={<FacultyRolesRoute />} />
 
           {/* Sysadmin Security & Governance */}
           <Route path="/admin/audit" element={<AuditLogViewerPage />} />
