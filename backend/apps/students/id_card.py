@@ -41,7 +41,7 @@ import re
 import zipfile
 
 from django.core.files.storage import default_storage
-from django.db.models import Prefetch, Q
+from django.db.models import Exists, OuterRef, Prefetch, Q
 
 from apps.academic_structure.models import Department
 from apps.students.models import Student, StudentEnrollment
@@ -93,6 +93,26 @@ def _safe_token(value):
     return token or 'UNKNOWN'
 
 
+#: Control characters Excel/openpyxl refuses to store in a cell.
+_ILLEGAL_CELL_CHARS = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
+#: Excel's hard limit for a single cell's text.
+_MAX_CELL_TEXT = 32767
+
+
+def _excel_safe(value):
+    """Return ``value`` in a form openpyxl can write to a worksheet.
+
+    Real data imported from other systems can carry invisible control
+    characters (vertical tab, form feed, NUL...). openpyxl raises
+    IllegalCharacterError for them, which used to abort the whole ID-card ZIP
+    with a 500. Strip them and cap very long text so one bad row can never
+    break the export.
+    """
+    if isinstance(value, str):
+        return _ILLEGAL_CELL_CHARS.sub('', value)[:_MAX_CELL_TEXT]
+    return value
+
+
 def current_enrollment(student):
     """Return the student's current enrollment, using prefetched data when set."""
     stamped = getattr(student, '_current_enrollment', None)
@@ -134,21 +154,31 @@ def id_card_students(department_ids, cohort=COHORT_FY, search=''):
     if cohort not in COHORT_CHOICES:
         raise ValueError(f'Unsupported cohort: {cohort}')
 
-    qs = Student.objects.filter(is_active=True, enrollments__is_current=True)
+    # Match on the student's CURRENT enrollment only. The old code chained
+    # .filter(enrollments__is_current=True) with a second .filter() on the same
+    # multi-valued relation; Django then joins `enrollments` twice, so a
+    # student with a current year-2 enrollment plus a stale year-1 row was
+    # counted as first-year (and a department filter could match an old
+    # enrollment in another department). Exists() keeps both conditions on the
+    # same current-enrollment row.
+    current_enrollment = StudentEnrollment.objects.filter(
+        student=OuterRef('pk'), is_current=True)
     if department_ids is not None:
-        qs = qs.filter(enrollments__department_id__in=department_ids)
+        current_enrollment = current_enrollment.filter(
+            department_id__in=department_ids)
+
+    first_year = Exists(current_enrollment.filter(semester__year_level=1))
+    has_current = Exists(current_enrollment)
+    dse_flag = Q(is_direct_second_year=True) | Q(admission_type__iexact=COHORT_DSE)
 
     if cohort == COHORT_FY:
-        qs = qs.filter(enrollments__semester__year_level=1)
+        qs = Student.objects.filter(first_year, is_active=True)
     elif cohort == COHORT_DSE:
-        qs = qs.filter(
-            Q(is_direct_second_year=True) | Q(admission_type__iexact=COHORT_DSE)
-        )
+        qs = Student.objects.filter(has_current, is_active=True).filter(dse_flag)
     else:
-        qs = qs.filter(
-            Q(enrollments__semester__year_level=1)
-            | Q(is_direct_second_year=True)
-            | Q(admission_type__iexact=COHORT_DSE)
+        qs = Student.objects.filter(
+            Q(first_year) | (Q(has_current) & dse_flag),
+            is_active=True,
         )
 
     term = str(search or '').strip()
@@ -409,7 +439,7 @@ def _xlsx_bytes(students, photo_map, include_status=False, packaged_ids=None):
     header_font = Font(bold=True, color='FFFFFF')
     header_fill = PatternFill(start_color='1E3A8A', end_color='1E3A8A', fill_type='solid')
     for col_idx, label in enumerate(columns, start=1):
-        cell = sheet.cell(row=1, column=col_idx, value=label)
+        cell = sheet.cell(row=1, column=col_idx, value=_excel_safe(label))
         cell.font = header_font
         cell.fill = header_fill
     sheet.freeze_panes = 'A2'
@@ -507,7 +537,7 @@ def _xlsx_bytes(students, photo_map, include_status=False, packaged_ids=None):
                 ', '.join(state['missing']),
             ])
         for col_idx, value in enumerate(values, start=1):
-            sheet.cell(row=row_no, column=col_idx, value=value)
+            sheet.cell(row=row_no, column=col_idx, value=_excel_safe(value))
 
     # Reasonable column widths (bounded so nothing becomes a megabyte-wide monolith).
     for col_idx, label in enumerate(columns, start=1):

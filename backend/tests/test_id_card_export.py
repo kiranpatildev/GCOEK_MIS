@@ -456,3 +456,52 @@ def test_college_admin_exports_fy_and_dse_across_departments(id_setup):
     for prn in ready_prns:
         assert any(f'FILES/{prn}/' in n for n in files_entries)
 
+
+@pytest.mark.django_db
+def test_control_characters_do_not_break_excel_export(id_setup):
+    """Invisible control chars in real data must not 500 the whole ZIP."""
+    s = id_setup
+    _seed_images(s['ready'])
+    _lock(s['ready'])
+    StudentPersonalDetail.objects.filter(student=s['ready']).update(
+        place_of_birth='Kolhapur\x0b')
+
+    client = APIClient()
+    client.force_authenticate(user=s['hod'])
+    export = client.get('/api/v1/students/id-card-export/')
+    assert export.status_code == status.HTTP_200_OK
+
+    from openpyxl import load_workbook
+    zf = zipfile.ZipFile(io.BytesIO(_response_bytes(export)))
+    xlsx = [n for n in zf.namelist() if n.endswith('.xlsx')][0]
+    sheet = load_workbook(io.BytesIO(zf.read(xlsx))).active
+    # Place of Birth is column 10; the illegal character is stripped, the rest kept.
+    assert sheet.cell(row=2, column=10).value == 'Kolhapur'
+
+
+@pytest.mark.django_db
+def test_stale_year_one_enrollment_does_not_count_as_first_year(id_setup):
+    """Only the CURRENT enrollment decides the cohort.
+
+    A second-year student can still have an old (is_current=False) year-1 row.
+    Chained filters on `enrollments` used to match that stale row and inflate
+    the first-year total; the summary and export must ignore it.
+    """
+    s = id_setup
+    sy = Student.objects.get(user__username='it_sy')
+    old_sem1 = Semester.objects.get(number=1)
+    old_div = Division.objects.get(department=s['dept'], semester=old_sem1)
+    StudentEnrollment.objects.create(
+        student=sy, academic_year=AcademicYear.objects.get(is_current=True),
+        department=s['dept'], program=s['dept'].programs.first(),
+        semester=old_sem1, division=old_div, roll_number='OLD',
+        status=StudentEnrollment.Status.ACTIVE, is_current=False)
+
+    client = APIClient()
+    client.force_authenticate(user=s['hod'])
+    summary = client.get('/api/v1/students/id-card-summary/')
+    assert summary.status_code == status.HTTP_200_OK, summary.data
+    # 4 first-year IT students only; the stale year-1 row must not add `it_sy`.
+    assert summary.data['stats']['total'] == 4
+    assert sy.enrollment_no not in {row['prn'] for row in summary.data['students']}
+
